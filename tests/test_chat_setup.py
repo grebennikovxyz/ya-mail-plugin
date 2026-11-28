@@ -14,7 +14,9 @@ def decode(value):
 
 def issue(email="qa@example.org"):
     link = chat_setup.begin(email, False)["url"]
-    data = json.loads(decode(urlsplit(link).fragment))
+    url = urlsplit(link)
+    assert url._replace(fragment="").geturl() == "https://plugins.grebennikov.xyz/ya-ma/connect/"
+    data = json.loads(decode(url.fragment))
     key = serialization.load_der_public_key(decode(data["key"]))
     return data, key
 
