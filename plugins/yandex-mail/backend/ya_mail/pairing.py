@@ -15,7 +15,7 @@ from . import accounts
 from .accounts import MODES, Problem, address
 from .transport import connect
 
-FORM = "https://grebennikovxyz.github.io/ya-mail-plugin/"
+FORM = "https://plugins.grebennikov.xyz/ya-ma/connect/"
 TTL = 600
 
 
