@@ -99,7 +99,10 @@ def start():
     def background():
         while True:
             try:
-                check()
+                status = check()
+                if status["automatic_check"]:
+                    from .plugin_catalog import catalog
+                    catalog.refresh(False, status["latest"] if not status["check_failed"] else None)
                 with database() as db:
                     last = row(db)["attempt"]
                 delay = (

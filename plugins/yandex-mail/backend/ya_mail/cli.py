@@ -9,6 +9,9 @@ def start_background():
     from .delivery import recover
     from .updates import start
 
+    from .accounts import DATA
+    from .plugin_catalog import catalog
+    catalog.record_launch((DATA / "mail.sqlite3").exists())
     recover()
     start()
     lazy_cli.ensure_watch()
@@ -57,6 +60,9 @@ def main():
         if args.action == "updates":
             from . import updates as releases
 
+            if args.update_mode in ("on", "off"):
+                from .plugin_catalog import catalog
+                catalog.check_plugin_updates(refresh=False, automatic=args.update_mode == "on")
             value = (
                 releases.configure(args.update_mode == "on")
                 if args.update_mode in ("on", "off")
@@ -134,15 +140,16 @@ def main():
         elif args.terminal:
             wizard.terminal()
         else:
-            try:
-                import tkinter
-            except ImportError:
-                wizard.terminal()
-            else:
-                try:
-                    wizard.window()
-                except tkinter.TclError:
-                    wizard.terminal()
+            import getpass
+            import webbrowser
+            from . import pairing
+            from .plugin_catalog import catalog
+            print("Инструкция:", catalog.guide)
+            webbrowser.open(catalog.guide)
+            link = pairing.challenge(input("Полный адрес ящика: ").strip())
+            print("Персональная ссылка:", link["url"])
+            webbrowser.open(link["url"])
+            print(pairing.finish(getpass.getpass("Код YM1 из формы: ").strip())["account"])
     except Problem as exc:
         cli.exit(1, f"{exc}\n")
 

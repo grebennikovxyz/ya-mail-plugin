@@ -164,7 +164,7 @@ def profiles():
         ]
 
 
-def save(account, *, local_store=False):
+def save(account, *, local_store=False, ticket=None):
     from . import local_vault
     value = json.dumps([account.email, account.mode, account.password])
     use_file = local_store and sys.platform == "linux"
@@ -172,6 +172,11 @@ def save(account, *, local_store=False):
     key = local_vault.seal(value) if use_file else uuid4().hex
     with database() as db:
         db.execute("BEGIN IMMEDIATE")
+        if ticket is not None and not db.execute(
+            "DELETE FROM mailbox_pairings WHERE id=? AND email=? AND expires>unixepoch()",
+            (ticket, account.email),
+        ).rowcount:
+            raise Problem("Срок подключения истёк или код уже использован.")
         old = db.execute(
             "SELECT secret FROM accounts WHERE email=?", (account.email,)
         ).fetchone()

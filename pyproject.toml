@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "grebennikov-ya-mail"
-version = "0.6.0"
+version = "0.7.0"
 description = "Ya-Ma вЂ” РїРѕС‡С‚РѕРІС‹Р№ РїР»Р°РіРёРЅ РґР»СЏ Р»РѕРєР°Р»СЊРЅС‹С… Р°РіРµРЅС‚РѕРІ Рё СЂР°СЃРїРёСЃР°РЅРёР№ Codex"
 requires-python = ">=3.13"
 readme = "README.md"
