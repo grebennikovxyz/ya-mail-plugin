@@ -13,9 +13,9 @@ from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
 from . import accounts
 from .accounts import MODES, Problem, address
-from .transport import connect
+from .transport import verify
 
-FORM = "https://grebennikovxyz.github.io/ya-mail-plugin/"
+FORM = "https://connect.plugins.grebennikov.xyz/ya-mail-plugin/"
 TTL = 600
 
 
@@ -102,7 +102,6 @@ def finish(envelope):
             raise Problem(
                 "Код не соответствует этой форме. Откройте исходную ссылку."
             ) from None
-        db.execute("DELETE FROM mailbox_pairings WHERE id=?", (ticket,))
-    # Consume before network I/O. A failed login requires a fresh form.
-    connect(row["email"], password, mode, local_store=local)
+    account = verify(row["email"], password, mode)
+    accounts.save(account, local_store=local, ticket=ticket)
     return {"account": row["email"], "mode": mode, "connected": True}

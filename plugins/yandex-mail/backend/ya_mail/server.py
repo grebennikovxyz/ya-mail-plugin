@@ -51,13 +51,32 @@ class AliasConfirmation(BaseModel):
 Scopes = Annotated[list[MailboxScope], Field(min_length=1, max_length=100)]
 
 
+from .plugin_catalog import catalog
+
+mcp.tool()(catalog.confirm_installation)
+
+
+@mcp.tool()
+def check_plugin_updates(refresh: bool = True, channel: str = "", automatic: bool | None = None) -> dict:
+    """Check versions in the publication channels and configure background checks."""
+    from .updates import configure
+
+    result = catalog.check_plugin_updates(refresh, channel, automatic)
+    if automatic is not None:
+        configure(automatic)
+    return result
+
+
+
 @mcp.tool(annotations=READ)
 def list_accounts() -> dict:
     """List locally connected addresses and their access modes. For a new mailbox call begin_mailbox_connection."""
     from .updates import notice
 
     result = {"accounts": profiles(), "setup": "begin_mailbox_connection"}
-    update = notice()
+    update = catalog.notice()
+    if update is None and catalog.use_legacy_notice():
+        update = notice()
     if update:
         result["plugin_update"] = update
     return result
