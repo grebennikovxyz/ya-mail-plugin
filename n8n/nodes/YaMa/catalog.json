@@ -1,6 +1,6 @@
 {
   "confirm_installation": {
-    "description": "Report a new installation only after the user explicitly opts in. Use consent=false to decline.",
+    "description": "Report only with explicit user consent and the visit code issued after clicking OK in the catalogue analytics banner. Use consent=false to decline.",
     "fields": [
       {
         "name": "consent",
