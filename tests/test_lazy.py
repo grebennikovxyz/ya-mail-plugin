@@ -8,7 +8,6 @@ from email.message import EmailMessage
 
 import pytest
 from conftest import Box, accept_digest
-
 from ya_mail import lazy_codex as codex
 from ya_mail import lazy_mail as lm
 from ya_mail import lazy_store as store
@@ -131,8 +130,12 @@ def test_personal_invoice_advert_and_digest(inbox):
         classified.extend(item.mid for item in items)
         return {
             "decisions": [
-                {"id": i, "kind": "advertisement", "reason": "Только каталог скидок"}
-                for i in range(len(items))
+                {
+                    "id": item.id,
+                    "kind": "advertisement",
+                    "reason": "Только каталог скидок",
+                }
+                for item in items
             ]
         }
 
@@ -189,8 +192,8 @@ def test_all_three_cancel_and_resume_without_second_move(inbox):
         async def approve(items):
             return {
                 "decisions": [
-                    {"id": i, "kind": "advertisement", "reason": "Каталог"}
-                    for i in range(len(items))
+                    {"id": item.id, "kind": "advertisement", "reason": "Каталог"}
+                    for item in items
                 ]
             }
 
@@ -268,6 +271,28 @@ def test_dormant_contacts_rank_two_way_and_latest(inbox):
     assert not box.seen_bodies
 
 
+def test_review_retains_local_labels_with_confirmed_copyuid(inbox, monkeypatch):
+    from ya_mail import accounts, mail
+
+    acc, box, rules = inbox
+    box.message(10, sender="unapproved@example.org")
+    old_id = mail.tag_identity("INBOX", box.validity, 10)
+    with accounts.database() as db:
+        db.execute("INSERT INTO local_tags VALUES(?,?,?)", (acc.email, "orders", old_id))
+    move = box.move
+
+    def confirmed(uids, dest):
+        move(uids, dest)
+        return f"[COPYUID {box.validity} 10 1]".encode()
+
+    monkeypatch.setattr(box, "move", confirmed)
+    asyncio.run(worker.run({acc.email: rules}, None))
+    assert box.moves == [("INBOX", 10, lm.REVIEW)]
+    with accounts.database() as db:
+        identities = [r[0] for r in db.execute("SELECT identity FROM local_tags")]
+    assert identities == [mail.tag_identity(lm.REVIEW, box.validity, 1)]
+
+
 def test_ambiguous_move_reconciles_without_resending(inbox, monkeypatch):
     acc, box, rules = inbox
     box.message(10, sender="unapproved@example.org")
@@ -301,7 +326,11 @@ def test_recheck_flags_after_classification_and_budget(inbox):
         nonlocal called
         called += 1
         box.flags[1] = {rb"\Flagged"}
-        return {"decisions": [{"id": 0, "kind": "advertisement", "reason": "Sale"}]}
+        return {
+            "decisions": [
+                {"id": items[0].id, "kind": "advertisement", "reason": "Sale"}
+            ]
+        }
 
     result = asyncio.run(
         worker.run({acc.email: rules}, star_while_classifying, token_budget=512)
@@ -317,12 +346,14 @@ def test_recheck_flags_after_classification_and_budget(inbox):
 def test_batched_decisions_reject_missing_or_duplicate_ids():
     ad = {"id": 1, "kind": "advertisement", "reason": "Каталог"}
     info = {"id": 0, "kind": "important", "reason": "Доставка"}
-    assert [x[0] for x in codex.verdicts({"decisions": [ad, info]}, 2)] == [
+    assert [x[0] for x in codex.verdicts({"decisions": [ad, info]}, [0, 1])] == [
         "review",
         "trash",
     ]
-    assert all(x[0] == "review" for x in codex.verdicts({"decisions": [ad, ad]}, 2))
-    assert all(x[0] == "review" for x in codex.verdicts({"decisions": [ad]}, 2))
+    assert all(
+        x[0] == "review" for x in codex.verdicts({"decisions": [ad, ad]}, [0, 1])
+    )
+    assert all(x[0] == "review" for x in codex.verdicts({"decisions": [ad]}, [0, 1]))
 
 
 def test_absolute_window_survives_restart_and_week_limit():
@@ -394,8 +425,8 @@ def test_approval_rechecks_star_and_binds_page_after_click(inbox):
     async def advertisement(items):
         return {
             "decisions": [
-                {"id": i, "kind": "advertisement", "reason": "Sale"}
-                for i in range(len(items))
+                {"id": item.id, "kind": "advertisement", "reason": "Sale"}
+                for item in items
             ]
         }
 
@@ -441,12 +472,17 @@ def test_manual_mcp_sampling_proposes_instead_of_moving(inbox):
 
     async def respond(messages, **options):
         assert options["include_context"] == "none"
+        sample = json.loads(messages[0].content.text.splitlines()[-1])[0]
         return SimpleNamespace(
             content=SimpleNamespace(
                 text=json.dumps(
                     {
                         "decisions": [
-                            {"id": 0, "kind": "advertisement", "reason": "Sale"}
+                            {
+                                "id": sample["id"],
+                                "kind": "advertisement",
+                                "reason": "Sale",
+                            }
                         ]
                     }
                 )
@@ -465,6 +501,7 @@ def test_manual_mcp_sampling_proposes_instead_of_moving(inbox):
 
 def test_mcp_sampling_timeout_releases_pending_mail(inbox, monkeypatch):
     from types import SimpleNamespace
+
     from ya_mail import server
 
     acc, box, _ = inbox

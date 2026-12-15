@@ -124,7 +124,9 @@ def window():
                 result.put(None)
             except Problem as exc:
                 result.put(str(exc))
-            except Exception:
+            # Third-party keyrings can raise backend-specific errors. Never
+            # expose their details or leave the window waiting for the worker.
+            except Exception:  # noqa: BLE001
                 result.put(
                     "Не удалось сохранить вход. Проверьте доступность системного хранилища паролей."
                 )

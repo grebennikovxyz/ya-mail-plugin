@@ -1,5 +1,6 @@
 """Durable policy, quota windows and move journal for the optional backlog worker."""
 
+import math
 from contextlib import contextmanager
 from hashlib import sha256
 from uuid import uuid4
@@ -34,6 +35,8 @@ def db():
             CREATE TABLE IF NOT EXISTS lazy_windows(
                 owner TEXT, reset INTEGER, short_left REAL, week_reset INTEGER, week_used REAL,
                 PRIMARY KEY(owner,reset));
+            CREATE TABLE IF NOT EXISTS lazy_stopped_windows(
+                owner TEXT, reset INTEGER, PRIMARY KEY(owner,reset));
             CREATE TABLE IF NOT EXISTS lazy_completed_windows(
                 owner TEXT, reset INTEGER, revision TEXT, PRIMARY KEY(owner,reset,revision));
             CREATE TABLE IF NOT EXISTS lazy_runs(
@@ -142,7 +145,7 @@ def start_run(emails):
     return run
 
 
-def claim(run, accounts_):
+def claim(run, accounts_, *, batch_account=None):
     marks = ",".join("?" for _ in accounts_)
     with db() as con:
         con.execute("BEGIN IMMEDIATE")
@@ -151,7 +154,8 @@ def claim(run, accounts_):
                             ORDER BY received,id LIMIT 1""",
             list(accounts_),
         ).fetchone()
-        if row:
+        # Flush the current batch before starting another mailbox, preserving age order.
+        if row and (batch_account is None or row["account"] == batch_account):
             con.execute(
                 "UPDATE lazy_queue SET state='working',run=? WHERE id=?",
                 (run, row["id"]),
@@ -161,17 +165,30 @@ def claim(run, accounts_):
 
 def finish_item(key, state, reason, subject=""):
     with db() as con:
+        if state == "pending":
+            # The move was reserved but never issued. Undo its journal entry in
+            # the same transaction so a later retry cannot inherit its target.
+            con.execute(
+                """DELETE FROM lazy_results WHERE (run,account,folder,validity,uid) =
+                       (SELECT run,account,folder,validity,uid FROM lazy_queue WHERE id=?)""",
+                (key,),
+            )
+            con.execute(
+                """UPDATE lazy_queue SET state='pending',reason=?,run=NULL,dest=NULL,
+                    dest_validity=NULL,dest_next=NULL,mid=NULL WHERE id=?""",
+                (reason, key),
+            )
+            return
         con.execute(
             "UPDATE lazy_queue SET state=?,reason=?,subject=? WHERE id=?",
             (state, reason, subject, key),
         )
-        if state != "pending":
-            con.execute(
-                """INSERT OR REPLACE INTO lazy_results
-                        SELECT run,account,folder,validity,uid,received,state,subject,reason,dest
-                        FROM lazy_queue WHERE id=? AND run IS NOT NULL""",
-                (key,),
-            )
+        con.execute(
+            """INSERT OR REPLACE INTO lazy_results
+                    SELECT run,account,folder,validity,uid,received,state,subject,reason,dest
+                    FROM lazy_queue WHERE id=? AND run IS NOT NULL""",
+            (key,),
+        )
 
 
 def reserve_move(key, state, dest, box, mid, reason, subject):
@@ -207,16 +224,31 @@ def finish_run(run, reason):
         con.execute("UPDATE lazy_runs SET reason=? WHERE id=?", (reason, run))
 
 
-def window(owner, reset, remaining, week_reset, week_used):
+def window_budget(owner, reset, remaining, week_reset, week_used, weekly):
+    """Record the baseline and latch an exhausted owner/window across restarts."""
     with db() as con:
+        con.execute("BEGIN IMMEDIATE")
+        if con.execute(
+            "SELECT 1 FROM lazy_stopped_windows WHERE owner=? AND reset=?",
+            (owner, reset),
+        ).fetchone():
+            return None
         con.execute(
             "INSERT OR IGNORE INTO lazy_windows VALUES(?,?,?,?,?)",
             (owner, reset, remaining, week_reset, week_used),
         )
-        return con.execute(
+        initial, original_reset, week_start = con.execute(
             "SELECT short_left,week_reset,week_used FROM lazy_windows WHERE owner=? AND reset=?",
             (owner, reset),
         ).fetchone()
+        if original_reset != week_reset or week_used < week_start:
+            return None
+        margin = remaining - math.ceil(initial / 10)
+        weekly_left = min(100 - week_used, weekly - (week_used - week_start))
+        if weekly_left <= 0 or margin <= 1:
+            con.execute("INSERT INTO lazy_stopped_windows VALUES(?,?)", (owner, reset))
+            return None
+        return margin, weekly_left
 
 
 def digest(email, permitted, run=None, offset=0, limit=20):

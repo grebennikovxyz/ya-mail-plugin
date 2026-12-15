@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import sys
+from contextlib import asynccontextmanager
 from itertools import batched
 from uuid import UUID
 
@@ -62,6 +63,11 @@ def safe_label(value):
     return "".join(
         " " if unicodedata.category(c).startswith("C") else c for c in str(value)
     )
+
+
+async def local_model():
+    async with lazy_codex.Proxy(model_catalog_only=True) as proxy:
+        return await lazy_codex.model_name(proxy)
 
 
 def setup(email):
@@ -175,20 +181,20 @@ def setup(email):
     print("Предварительные решения. Письма остаются в исходных папках.")
     model = None
 
-    def preview_decision(item):
+    def prepare_model():
         nonlocal model
-
-        async def classify():
-            nonlocal model
-            if model is None:
-                async with lazy_codex.Proxy(model_catalog_only=True) as proxy:
-                    model = await lazy_codex.model_name(proxy)
-            return await lazy_codex.classify(model, [item])
-
-        return asyncio.run(classify())
+        if model is None:
+            model = asyncio.run(local_model())
 
     print("Для одобренных рассылок очищенный текст передаётся классификатору Codex.")
-    show(lazy_worker.preview(email, rules, classify=preview_decision))
+    show(
+        lazy_worker.preview(
+            email,
+            rules,
+            prepare_model=prepare_model,
+            classify=lambda item: asyncio.run(lazy_codex.classify(model, [item])),
+        )
+    )
     if yes("Сохранить эти правила и разрешить разбор на их основе?"):
         with lazy_store.policy_lock():
             lazy_store.save(email, rules)
@@ -235,16 +241,20 @@ async def manual(email, count, budget):
     model = None
     init = asyncio.Lock()
 
-    async def classify(item):
+    @asynccontextmanager
+    async def model_slot():
         nonlocal model
         async with init:
             if model is None:
-                async with lazy_codex.Proxy(model_catalog_only=True) as proxy:
-                    model = await lazy_codex.model_name(proxy)
-        return await lazy_codex.classify(model, item)
+                model = await local_model()
+        yield
 
     return await lazy_worker.run(
-        {email: rules}, classify, max_messages=count, token_budget=budget
+        {email: rules},
+        lambda items: lazy_codex.classify(model, items),
+        max_messages=count,
+        token_budget=budget,
+        model_slot=model_slot,
     )
 
 

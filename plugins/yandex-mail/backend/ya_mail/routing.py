@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict
 from ydisk_plugin import account as disk_account
 from ydisk_plugin.disk import Disk, disk_url, path_of
 
-from . import mail
+from . import folders, mail
 from .accounts import Problem, database
 from .mail import Short
 
@@ -28,6 +28,13 @@ class CalendarDeadline(BaseModel):
 
 
 class VisibleText(HTMLParser):
+    @classmethod
+    def extract(cls, html):
+        parser = cls()
+        parser.feed(html)
+        parser.close()
+        return " ".join(parser.text)
+
     def __init__(self):
         super().__init__()
         self.text = []
@@ -58,10 +65,7 @@ def matches(msg, phrases):
         return True
     text, mime = mail.body(msg)
     if mime == "text/html":
-        parser = VisibleText()
-        parser.feed(text)
-        parser.close()
-        text = " ".join(parser.text)
+        text = VisibleText.extract(text)
     fields = [normalized(str(msg.get("Subject", ""))), normalized(text)]
     return any(p in field for p in needles for field in fields)
 
@@ -76,7 +80,7 @@ def attachment_name(part):
     return name.encode("utf-8")[:160].decode("utf-8", "ignore") or "attachment"
 
 
-def store_files(owner_uid, folder, plans):
+def store_files(owner_uid, folder, plans, check=None):
     try:
         with disk_account.account_lock():
             owner = disk_account.current()
@@ -89,16 +93,26 @@ def store_files(owner_uid, folder, plans):
                 if disk.meta(folder).get("type") != "dir":
                     raise Problem("Выберите существующую папку Диска.")
                 for entry, part in plans:
+                    if check:
+                        check()
                     data = mail.attachment_content(part)
                     digest = hashlib.sha256(data).hexdigest()
                     try:
-                        item = disk.upload(entry["path"], data)
-                        status = "uploaded"
-                    except disk_account.Problem as exc:
-                        if not str(exc).startswith("HTTP 409."):
-                            raise
                         item = disk.meta(entry["path"])
                         status = "already_saved"
+                    except disk_account.Problem as exc:
+                        if not str(exc).startswith("HTTP 404."):
+                            raise
+                        if check:
+                            check()
+                        try:
+                            item = disk.upload(entry["path"], data)
+                            status = "uploaded"
+                        except disk_account.Problem as conflict:
+                            if not str(conflict).startswith("HTTP 409."):
+                                raise
+                            item = disk.meta(entry["path"])
+                            status = "already_saved"
                     if (
                         item.get("type") != "file"
                         or (item.get("sha256") or "").lower() != digest
@@ -115,7 +129,31 @@ def store_files(owner_uid, folder, plans):
         ) from None
 
 
-def route(msg, ref, owner_uid, folder, phrases, preview, deadline, digest):
+def check_origin(client, ref, digest):
+    """A stable deduplication key never grants permission to disclose a former folder."""
+    with database() as db:
+        stored = db.execute(
+            "SELECT origin FROM routed_messages WHERE email=? AND digest=?",
+            (ref.account, digest),
+        ).fetchone()
+    if stored:
+        origin = mail.Ref.model_validate_json(stored[0])
+        folders.allow(ref.account, origin.folder, client)
+
+
+def route(
+    msg,
+    ref,
+    owner_uid,
+    folder,
+    phrases,
+    preview,
+    deadline,
+    digest,
+    *,
+    check=None,
+    include_inline=False,
+):
     if not folder.startswith(("/", "disk:/")):
         raise Problem("Укажите полный путь к папке на Диске.")
     folder = path_of(folder)
@@ -141,9 +179,11 @@ def route(msg, ref, owner_uid, folder, phrases, preview, deadline, digest):
             (ref.account, digest),
         ).fetchone()
     origin = mail.Ref.model_validate_json(stored[0]) if stored else ref
+    if deadline:
+        folders.allow(ref.account, origin.folder)
     source = uuid5(NAMESPACE_URL, "ya-ma:" + origin.model_dump_json())
     plans = []
-    for number, part in enumerate(mail.parts(msg), 1):
+    for number, part in mail.numbered_parts(msg, include_inline=include_inline):
         filename = f"{source.hex}-{number}-{attachment_name(part)}"
         path = str(PurePosixPath(folder) / filename)
         entry = {
@@ -155,8 +195,11 @@ def route(msg, ref, owner_uid, folder, phrases, preview, deadline, digest):
         plans.append((entry, part))
         result["files"].append(entry)
     if plans and not preview:
-        store_files(owner_uid, folder, plans)
+        store_files(owner_uid, folder, plans, check)
     if deadline:
+        if check:
+            check()
+        folders.allow(ref.account, origin.folder)
         # Same source and target calendar always get the same request id.
         key = json.dumps(
             [deadline.account.lower(), deadline.calendar_id], ensure_ascii=False

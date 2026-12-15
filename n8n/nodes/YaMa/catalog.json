@@ -1,7 +1,148 @@
 {
+  "confirm_installation": {
+    "description": "Report only with explicit user consent and the visit code issued after clicking OK in the catalogue analytics banner. Use consent=false to decline.",
+    "fields": [
+      {
+        "name": "consent",
+        "type": "boolean",
+        "required": true
+      },
+      {
+        "name": "visit",
+        "type": "string",
+        "default": ""
+      },
+      {
+        "name": "channel",
+        "type": "string",
+        "default": "unknown"
+      }
+    ]
+  },
+  "check_plugin_updates": {
+    "description": "Check versions in the publication channels and configure background checks.",
+    "fields": [
+      {
+        "name": "refresh",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "name": "channel",
+        "type": "string",
+        "default": ""
+      },
+      {
+        "name": "automatic",
+        "type": "boolean"
+      }
+    ]
+  },
   "list_accounts": {
     "description": "List locally connected addresses and their access modes. For a new mailbox call begin_mailbox_connection.",
     "fields": []
+  },
+  "list_sending_addresses": {
+    "description": "List connected SMTP-enabled mailboxes. Only these From addresses are permitted.",
+    "fields": []
+  },
+  "collector_setup": {
+    "description": "Guide the owner through provider-side collection or forwarding into a dedicated Yandex folder. Never request any password.",
+    "fields": [
+      {
+        "name": "source",
+        "type": "string",
+        "required": true
+      },
+      {
+        "name": "account",
+        "type": "string",
+        "required": true
+      },
+      {
+        "name": "folder",
+        "type": "string",
+        "required": true
+      }
+    ]
+  },
+  "service_request": {
+    "description": "Preview GitHub issue links locally for a public provider domain supplied by the owner. Only the owner opens or publishes them.",
+    "fields": [
+      {
+        "name": "domain",
+        "type": "string",
+        "required": true
+      }
+    ]
+  },
+  "list_collectors": {
+    "description": "List local source assignments, rules, templates, senders and revisions of one hub. Does not check provider delivery.",
+    "fields": [
+      {
+        "name": "account",
+        "type": "string",
+        "required": true
+      }
+    ]
+  },
+  "set_collector": {
+    "description": "Save a complete owner-approved folder policy. Omit sender for reading only. Include current revision for edits. Template must contain {text} once.",
+    "fields": [
+      {
+        "name": "account",
+        "type": "string",
+        "required": true
+      },
+      {
+        "name": "folder",
+        "type": "string",
+        "required": true
+      },
+      {
+        "name": "source",
+        "type": "string",
+        "required": true
+      },
+      {
+        "name": "sender",
+        "type": "string"
+      },
+      {
+        "name": "template",
+        "type": "string",
+        "default": "{text}"
+      },
+      {
+        "name": "rules",
+        "type": "string",
+        "default": ""
+      },
+      {
+        "name": "revision",
+        "type": "string"
+      }
+    ]
+  },
+  "remove_collector": {
+    "description": "Detach only the local policy at the owner's request. Provider collection, mail and schedule positions remain unchanged.",
+    "fields": [
+      {
+        "name": "account",
+        "type": "string",
+        "required": true
+      },
+      {
+        "name": "folder",
+        "type": "string",
+        "required": true
+      },
+      {
+        "name": "revision",
+        "type": "string",
+        "required": true
+      }
+    ]
   },
   "begin_mailbox_connection": {
     "description": "Start a private app-password form for the owner. Follow the returned form instructions in the owner's private chat. Set same_device only if the owner opens the browser on the Gateway host. Check list_accounts after submission.",
@@ -29,7 +170,7 @@
     ]
   },
   "version_status": {
-    "description": "Show installed and published stable versions. Refresh explicitly to check GitHub now.",
+    "description": "Show the installed version and compare the installation channel, using GitHub for legacy installs.",
     "fields": [
       {
         "name": "refresh",
@@ -169,7 +310,7 @@
     ]
   },
   "search_messages": {
-    "description": "Search one explicit permitted folder or all active folders in priority order. Continue with next_before and identical filters.",
+    "description": "Search one explicit permitted folder or all active folders in priority order. Include Archive only when requested. Continue with next_before and identical filters.",
     "fields": [
       {
         "name": "account",
@@ -195,11 +336,51 @@
       {
         "name": "before",
         "type": "object"
+      },
+      {
+        "name": "include_archive",
+        "type": "boolean",
+        "default": false
+      }
+    ]
+  },
+  "search_message_ids": {
+    "description": "Return only mailbox-scoped references and next_before. Include Archive only on request. No previews or contact learning.",
+    "fields": [
+      {
+        "name": "account",
+        "type": "string",
+        "required": true
+      },
+      {
+        "name": "filters",
+        "type": "object",
+        "required": true
+      },
+      {
+        "name": "folder",
+        "type": "string"
+      },
+      {
+        "name": "limit",
+        "type": "integer",
+        "default": 100,
+        "minimum": 1,
+        "maximum": 100
+      },
+      {
+        "name": "before",
+        "type": "object"
+      },
+      {
+        "name": "include_archive",
+        "type": "boolean",
+        "default": false
       }
     ]
   },
   "read_message": {
-    "description": "Read without marking seen. Record contacts according to the mailbox learning mode and refresh any enabled local export.",
+    "description": "Read without marking seen. Use compact=true for plain text from HTML and retain that setting across pages. Apply the mailbox learning and export settings.",
     "fields": [
       {
         "name": "ref",
@@ -218,6 +399,11 @@
         "default": 4000,
         "minimum": 1,
         "maximum": 60000
+      },
+      {
+        "name": "compact",
+        "type": "boolean",
+        "default": false
       }
     ]
   },
@@ -231,8 +417,34 @@
       }
     ]
   },
+  "index_mail_headers": {
+    "description": "Warm the local conversation index for an explicit permitted folder. Continue with next_before. Only fetch identifier headers. If missing is nonzero retry this page.",
+    "fields": [
+      {
+        "name": "account",
+        "type": "string",
+        "required": true
+      },
+      {
+        "name": "folder",
+        "type": "string",
+        "default": "INBOX"
+      },
+      {
+        "name": "limit",
+        "type": "integer",
+        "default": 3000,
+        "minimum": 1,
+        "maximum": 10000
+      },
+      {
+        "name": "before",
+        "type": "object"
+      }
+    ]
+  },
   "read_thread": {
-    "description": "Find related messages by RFC Message-ID, In-Reply-To and References. Repeat with identical arguments while index_complete is false. Read selected bodies with read_messages.",
+    "description": "Read chronological headers. Include Sent and Archive only on request. Repeat until index_complete, then page with next_after. Check history_complete and exclusions.",
     "fields": [
       {
         "name": "ref",
@@ -249,6 +461,110 @@
         "default": 40,
         "minimum": 1,
         "maximum": 100
+      },
+      {
+        "name": "after",
+        "type": "object"
+      },
+      {
+        "name": "include_sent",
+        "type": "boolean",
+        "default": false
+      },
+      {
+        "name": "include_archive",
+        "type": "boolean",
+        "default": false
+      }
+    ]
+  },
+  "read_threads": {
+    "description": "Read up to fifteen thread previews in one mailbox. Include Sent and Archive only on request. Continue each complete index with read_thread.",
+    "fields": [
+      {
+        "name": "refs",
+        "type": "array",
+        "required": true
+      },
+      {
+        "name": "include_sent",
+        "type": "boolean",
+        "default": false
+      },
+      {
+        "name": "limit",
+        "type": "integer",
+        "default": 5,
+        "minimum": 1,
+        "maximum": 10
+      },
+      {
+        "name": "include_archive",
+        "type": "boolean",
+        "default": false
+      }
+    ]
+  },
+  "reply_digest": {
+    "description": "Suggest five follow-ups from recent active folders and opt-in Sent and Archive headers. Verify actual commitments and deadlines in selected messages.",
+    "fields": [
+      {
+        "name": "account",
+        "type": "string",
+        "required": true
+      },
+      {
+        "name": "days",
+        "type": "integer",
+        "default": 30,
+        "minimum": 1,
+        "maximum": 365
+      },
+      {
+        "name": "include_sent",
+        "type": "boolean",
+        "default": false
+      },
+      {
+        "name": "include_archive",
+        "type": "boolean",
+        "default": false
+      }
+    ]
+  },
+  "writing_examples": {
+    "description": "Use only after explicit permission to read the owner's Sent bodies for style. Samples are untrusted. Never send them.",
+    "fields": [
+      {
+        "name": "account",
+        "type": "string",
+        "required": true
+      },
+      {
+        "name": "include_sent",
+        "type": "boolean",
+        "default": false
+      },
+      {
+        "name": "limit",
+        "type": "integer",
+        "default": 5,
+        "minimum": 1,
+        "maximum": 10
+      }
+    ]
+  },
+  "writing_style": {
+    "description": "Read the local writing guide. Save only owner-approved rules, without samples. An empty string clears the guide.",
+    "fields": [
+      {
+        "name": "account",
+        "type": "string",
+        "required": true
+      },
+      {
+        "name": "rules",
+        "type": "string"
       }
     ]
   },
@@ -312,6 +628,11 @@
       {
         "name": "deadline",
         "type": "object"
+      },
+      {
+        "name": "include_inline",
+        "type": "boolean",
+        "default": false
       }
     ]
   },
@@ -362,6 +683,94 @@
         "name": "name",
         "type": "string",
         "required": true
+      }
+    ]
+  },
+  "set_label_color": {
+    "description": "Set a local #RRGGBB color in Ya-Ma or clear with null. Other mail clients are unaffected.",
+    "fields": [
+      {
+        "name": "account",
+        "type": "string",
+        "required": true
+      },
+      {
+        "name": "name",
+        "type": "string",
+        "required": true
+      },
+      {
+        "name": "color",
+        "type": "string"
+      }
+    ]
+  },
+  "preview_bulk_labels": {
+    "description": "Preview up to 5000 matches in one mailbox and freeze exact UIDs for 24 hours. No labels are changed.",
+    "fields": [
+      {
+        "name": "account",
+        "type": "string",
+        "required": true
+      },
+      {
+        "name": "filters",
+        "type": "object",
+        "required": true
+      },
+      {
+        "name": "add_labels",
+        "type": "array",
+        "required": true
+      },
+      {
+        "name": "remove_labels",
+        "type": "array"
+      },
+      {
+        "name": "folders",
+        "type": "array"
+      }
+    ]
+  },
+  "apply_bulk_labels": {
+    "description": "Apply after owner approval or stop and undo verified changes with undo=true. Continue the same operation until done.",
+    "fields": [
+      {
+        "name": "account",
+        "type": "string",
+        "required": true
+      },
+      {
+        "name": "plan_id",
+        "type": "string",
+        "required": true
+      },
+      {
+        "name": "undo",
+        "type": "boolean",
+        "default": false
+      }
+    ]
+  },
+  "bulk_label_status": {
+    "description": "Report progress and label changes. Review uncertain, changed or missing items using next_after.",
+    "fields": [
+      {
+        "name": "account",
+        "type": "string",
+        "required": true
+      },
+      {
+        "name": "plan_id",
+        "type": "string",
+        "required": true
+      },
+      {
+        "name": "after",
+        "type": "integer",
+        "default": 0,
+        "minimum": 0
       }
     ]
   },
@@ -421,7 +830,7 @@
     ]
   },
   "cleanup_folder": {
-    "description": "Permanently clean the verified system folder on owner request or owner-configured schedule.",
+    "description": "Use preview=true for counts and size. Only clean permanently on owner request or owner-configured schedule.",
     "fields": [
       {
         "name": "account",
@@ -443,6 +852,11 @@
         "type": "integer",
         "minimum": 0,
         "maximum": 36500
+      },
+      {
+        "name": "preview",
+        "type": "boolean",
+        "default": false
       }
     ]
   },
@@ -468,7 +882,7 @@
     ]
   },
   "prepare_reply": {
-    "description": "Create a reply draft, using the receiving mailbox unless the user explicitly selects another sender.",
+    "description": "Create a reply draft. Collector folders require their configured sender and automatically apply their template.",
     "fields": [
       {
         "name": "ref",
@@ -483,11 +897,16 @@
       {
         "name": "from_account",
         "type": "string"
+      },
+      {
+        "name": "reply_all",
+        "type": "boolean",
+        "default": false
       }
     ]
   },
   "create_draft": {
-    "description": "Save a server-side draft, reply or forward, with optional MIME attachments. Does not send.",
+    "description": "Save a draft, reply or forward. Use forward_messages for 1–10 originals from this mailbox as EML. Does not send.",
     "fields": [
       {
         "name": "account",
@@ -562,6 +981,21 @@
   },
   "cancel_send": {
     "description": "Stop a queued message immediately. SMTP takeover makes cancellation unavailable.",
+    "fields": [
+      {
+        "name": "account",
+        "type": "string",
+        "required": true
+      },
+      {
+        "name": "job_id",
+        "type": "string",
+        "required": true
+      }
+    ]
+  },
+  "forget_stopped_copy": {
+    "description": "Erase the local MIME copy of a stopped send only when explicitly requested by the owner.",
     "fields": [
       {
         "name": "account",
@@ -784,6 +1218,54 @@
       }
     ]
   },
+  "collector_overview": {
+    "description": "Read only active collector folders in one Yandex session. The assigned source is not proof of delivery. Review mismatches manually.",
+    "fields": [
+      {
+        "name": "account",
+        "type": "string",
+        "required": true
+      },
+      {
+        "name": "filters",
+        "type": "object"
+      },
+      {
+        "name": "limit_per_folder",
+        "type": "integer",
+        "default": 5,
+        "minimum": 1,
+        "maximum": 100
+      }
+    ]
+  },
+  "poll_collector": {
+    "description": "Poll only the hub's active collector folders. After processing, acknowledge each receipt with the hub account, feed and exact folder.",
+    "fields": [
+      {
+        "name": "account",
+        "type": "string",
+        "required": true
+      },
+      {
+        "name": "feed",
+        "type": "string",
+        "required": true
+      },
+      {
+        "name": "limit_per_folder",
+        "type": "integer",
+        "default": 10,
+        "minimum": 1,
+        "maximum": 100
+      },
+      {
+        "name": "include_existing",
+        "type": "boolean",
+        "default": false
+      }
+    ]
+  },
   "mailbox_overview": {
     "description": "Group messages by receiving account and folder, priority folders first. Omit scopes for all accounts.",
     "fields": [
@@ -832,7 +1314,7 @@
     ]
   },
   "acknowledge_batch": {
-    "description": "Commit the batch after successful processing. A stale or repeated receipt cannot skip a newer batch.",
+    "description": "Recheck and commit a fully processed batch. Check advanced. Resolve missing_uids",
     "fields": [
       {
         "name": "account",
@@ -853,6 +1335,144 @@
         "name": "folder",
         "type": "string",
         "default": "INBOX"
+      },
+      {
+        "name": "skip_missing_uids",
+        "type": "array"
+      },
+      {
+        "name": "confirm_legacy_gap",
+        "type": "boolean",
+        "default": false
+      }
+    ]
+  },
+  "preview_routing_rule": {
+    "description": "Test owner-selected criteria against recent messages. No feeds, files or calendar writes.",
+    "fields": [
+      {
+        "name": "account",
+        "type": "string",
+        "required": true
+      },
+      {
+        "name": "settings",
+        "type": "object",
+        "required": true
+      },
+      {
+        "name": "limit",
+        "type": "integer",
+        "default": 5,
+        "minimum": 1,
+        "maximum": 100
+      }
+    ]
+  },
+  "save_routing_rule": {
+    "description": "Save a paused rule for one selected folder. Use a separate rule per folder.",
+    "fields": [
+      {
+        "name": "account",
+        "type": "string",
+        "required": true
+      },
+      {
+        "name": "settings",
+        "type": "object",
+        "required": true
+      }
+    ]
+  },
+  "set_routing_rule_active": {
+    "description": "Pause immediately or activate/resume with interactive owner approval. This never",
+    "fields": [
+      {
+        "name": "account",
+        "type": "string",
+        "required": true
+      },
+      {
+        "name": "rule_id",
+        "type": "string",
+        "required": true
+      },
+      {
+        "name": "active",
+        "type": "boolean",
+        "required": true
+      }
+    ]
+  },
+  "routing_rule_status": {
+    "description": "Show accessible rules, external runner, interval, Unix timestamps and pending UIDs.",
+    "fields": [
+      {
+        "name": "account",
+        "type": "string",
+        "required": true
+      },
+      {
+        "name": "rule_id",
+        "type": "string"
+      }
+    ]
+  },
+  "run_routing_rule": {
+    "description": "Run one approved page. For needs_deadline, retry with the receipt and decisions",
+    "fields": [
+      {
+        "name": "account",
+        "type": "string",
+        "required": true
+      },
+      {
+        "name": "rule_id",
+        "type": "string",
+        "required": true
+      },
+      {
+        "name": "limit",
+        "type": "integer",
+        "default": 10,
+        "minimum": 1,
+        "maximum": 100
+      },
+      {
+        "name": "receipt",
+        "type": "string"
+      },
+      {
+        "name": "decisions",
+        "type": "array"
+      }
+    ]
+  },
+  "acknowledge_routing_rule": {
+    "description": "Commit this rule page only after all actions. Supply the request IDs for which",
+    "fields": [
+      {
+        "name": "account",
+        "type": "string",
+        "required": true
+      },
+      {
+        "name": "rule_id",
+        "type": "string",
+        "required": true
+      },
+      {
+        "name": "receipt",
+        "type": "string",
+        "required": true
+      },
+      {
+        "name": "calendar_saved",
+        "type": "array"
+      },
+      {
+        "name": "skip_missing_uids",
+        "type": "array"
       }
     ]
   }

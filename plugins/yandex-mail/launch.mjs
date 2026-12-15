@@ -73,7 +73,8 @@ const [action, ...extra] = process.argv.slice(2);
 if (!["serve", "prepare"].includes(action) || extra.length) throw Error("Expected serve or prepare");
 if (!existsSync(app)) {
   const uv = await findUv();
-  run(uv, ["--no-config", "tool", "install", "--python", "3.13", backend], {env: {
+  // uv parses a bare # in a filesystem path as part of the requirement syntax.
+  run(uv, ["--no-config", "tool", "install", "--python", "3.13", "."], {cwd: backend, env: {
     ...process.env, UV_TOOL_DIR: join(root, version, "tools"), UV_TOOL_BIN_DIR: bin
   }});
 }

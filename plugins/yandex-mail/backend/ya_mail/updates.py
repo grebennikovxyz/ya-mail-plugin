@@ -5,11 +5,11 @@ import sqlite3
 import threading
 import time
 from datetime import UTC, datetime
-from importlib.metadata import PackageNotFoundError, version
 
 import httpx
 
 from .accounts import database
+from .plugin_catalog import catalog, channels_differ
 
 RELEASES = "https://github.com/grebennikovxyz/ya-mail-plugin/releases"
 LATEST = "https://api.github.com/repos/grebennikovxyz/ya-mail-plugin/releases/latest"
@@ -17,10 +17,7 @@ INTERVAL = 86400
 
 
 def installed():
-    try:
-        return version("grebennikov-ya-mail")
-    except PackageNotFoundError:
-        return "unknown"
+    return catalog.installed()
 
 
 def numbers(value):
@@ -95,11 +92,66 @@ def check(*, force=False):
         return state(db)
 
 
+def status(
+    *, refresh=False, channel="", automatic=None, all_channels=False, scheduled=False
+):
+    """Present both interfaces with the same comparison and honor legacy opt-outs."""
+    if automatic is False:
+        # Turning checks off must not trigger a last outbound request.
+        refresh = False
+    with database() as db:
+        legacy = state(db)
+    if automatic is None and not legacy["automatic_check"]:
+        automatic = False
+    report = catalog.check_plugin_updates(False, channel, automatic)
+    if report["automatic"] != legacy["automatic_check"]:
+        legacy = configure(report["automatic"])
+    source = report["installed_from"]
+    if refresh or (scheduled and report["automatic"]):
+        legacy = check(force=refresh)
+        if all_channels or source != "unknown":
+            # Reuse the one GitHub request, including its failure. Never issue a
+            # second request to compensate for offline or invalid metadata.
+            catalog.refresh(
+                refresh, legacy["latest"] if not legacy["check_failed"] else False
+            )
+            report = catalog.check_plugin_updates(refresh=False)
+    if source == "unknown":
+        # Existing installations without channel metadata have always used GitHub.
+        for row in report["channels"]:
+            if row["channel"] == "github" and (
+                legacy["last_success"] or legacy["check_failed"]
+            ):
+                row.update(
+                    version=legacy["latest"],
+                    last_success=legacy["last_success"],
+                    failed=legacy["check_failed"],
+                )
+        return {
+            **report,
+            **legacy,
+            "comparison_channel": "github",
+            "channels_differ": channels_differ(report["channels"]),
+            "update_available": legacy["available"],
+        }
+    selected = next(row for row in report["channels"] if row["channel"] == source)
+    return {
+        **report,
+        "comparison_channel": source,
+        "latest": selected["version"],
+        "available": bool(report["update_available"]),
+        "automatic_check": report["automatic"],
+        "last_success": selected["last_success"],
+        "check_failed": selected["failed"],
+        "release_url": selected["url"],
+    }
+
+
 def start():
     def background():
         while True:
             try:
-                check()
+                status(scheduled=True, all_channels=True)
                 with database() as db:
                     last = row(db)["attempt"]
                 delay = (

@@ -6,7 +6,6 @@ from uuid import uuid4
 import pytest
 from conftest import consent
 from test_cleanup_memory import message, roles
-
 from ya_mail import accounts, mail, outbox, server
 
 
@@ -14,6 +13,11 @@ def test_known_reply_similar_domain_and_account_isolation(env):
     acc, box = env
     roles(box)
     message(box, acc, "Sent", "buyer@printing.example", 1)
+    verify = consent()
+    verify.elicit.return_value.data = SimpleNamespace(trust_address=True)
+    asyncio.run(
+        server.set_contact_alias(acc.email, "buyer@printing.example", "Иван", verify)
+    )
     original = message(box, acc, "INBOX", "buyer@printing.example", 2, True)
     ref = mail.Ref(**server.prepare_reply(original, "Ответ")["ref"])
     ctx = consent()

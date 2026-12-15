@@ -1,4 +1,4 @@
-"""Mailbox-local evidence. Only user aliases and verified Sent recipients establish familiarity."""
+"""Mailbox-local evidence. Only user aliases and SMTP acceptances authorize recipients."""
 
 import hashlib
 import json
@@ -182,7 +182,42 @@ def index_sent(client, account):
         )
 
 
-def contacts(db, email, allowed):
+def smtp_accepted(db, email):
+    """Use the local send journal, never a message copied into Sent."""
+    accepted = set()
+    for mid, raw in db.execute(
+        "SELECT message_id,result FROM sends WHERE email=? AND result IS NOT NULL",
+        (email,),
+    ):
+        try:
+            result = json.loads(raw)
+        except (ValueError, TypeError):
+            continue
+        if (
+            isinstance(result, dict)
+            and result.get("message_id") == mid
+            and isinstance(result.get("accepted"), list)
+            and isinstance(result.get("refused"), list)
+            # Older partial results may be a 421 before the DATA command.
+            and (not result["refused"] or result.get("data_accepted") is True)
+        ):
+            accepted.update(
+                addr.lower()
+                for addr in result["accepted"]
+                if isinstance(addr, str) and addr not in result["refused"]
+            )
+    accepted.difference_update(
+        row[0]
+        for row in db.execute(
+            "SELECT addr FROM forgotten_contacts WHERE email=?", (email,)
+        )
+    )
+    return accepted
+
+
+def contacts(db, email, allowed, *, accepted=None):
+    if accepted is None:
+        accepted = smtp_accepted(db, email)
     result = {}
 
     def entry(addr):
@@ -195,7 +230,7 @@ def contacts(db, email, allowed):
                 "messages": set(),
                 "last": 0,
                 "last_subject": "",
-                "trusted": False,
+                "trusted": addr in accepted,
                 "source": None,
             },
         )
@@ -213,7 +248,6 @@ def contacts(db, email, allowed):
             last=r["stamp"],
             last_subject=r["subject"],
             source=json.loads(r["ref"]),
-            trusted=c["trusted"] or bool(r["sent"]),
         )
     for addr, alias in db.execute(
         "SELECT addr,alias FROM contact_aliases WHERE email=?", (email,)
@@ -284,18 +318,19 @@ def guard(client, account, msg):
     index_sent(client, account)
     catalog = folders.catalog(client, account.email)
     with database() as db:
-        known = (
-            contacts(db, account.email, visible(db, account.email, catalog))
-            if mode(db, account.email) != "off"
-            else []
-        )
+        known, trusted = [], set()
+        if mode(db, account.email) != "off":
+            trusted = smtp_accepted(db, account.email)
+            known = contacts(
+                db, account.email, visible(db, account.email, catalog), accepted=trusted
+            )
         choices = {
             r[0]
             for r in db.execute(
                 "SELECT addr FROM contact_choices WHERE email=?", (account.email,)
             )
         }
-    trusted = {c["address"] for c in known if c["trusted"]}
+    trusted.update(c["address"] for c in known if c["trusted"])
     risks = []
     for addr, name in addresses(msg, ("To", "Cc", "Bcc")):
         if addr in choices:
@@ -453,17 +488,18 @@ def save_fact(
         return dict(row)
 
 
-def refresh_export(client, account):
+def refresh_export(client, account, *, catalog=None):
     with database() as db:
         if not db.execute(
             "SELECT 1 FROM memory_exports WHERE email=?", (account.email,)
         ).fetchone():
             return
-    recall(client, account, "", export=True)
+    recall(client, account, "", export=True, catalog=catalog)
 
 
-def recall(client, account, query, export=False):
-    catalog = folders.catalog(client, account.email)
+def recall(client, account, query, export=False, *, catalog=None):
+    if catalog is None:
+        catalog = folders.catalog(client, account.email)
     with database() as db:
         db.execute("BEGIN IMMEDIATE")
         allowed = visible(db, account.email, catalog)
@@ -531,6 +567,14 @@ def forget(email, fact_id, addr):
             ).rowcount
             count += db.execute(
                 "DELETE FROM contact_aliases WHERE email=? AND addr=?", (email, addr)
+            ).rowcount
+            db.execute(
+                "DELETE FROM contact_choices WHERE email=? AND addr=?", (email, addr)
+            )
+            count += db.execute(
+                """DELETE FROM fact_revisions WHERE correspondent=? AND fact_id IN
+                   (SELECT id FROM mail_facts WHERE email=?)""",
+                (addr, email),
             ).rowcount
             count += db.execute(
                 "DELETE FROM mail_facts WHERE email=? AND correspondent=?",

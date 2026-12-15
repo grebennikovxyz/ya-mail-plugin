@@ -29,7 +29,11 @@ jobs:
         run: |
           python -m pip install playwright
           python -m playwright install --with-deps chromium webkit
-          python scripts/check_mobile.py
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            python scripts/check_mobile.py --public
+          else
+            python scripts/check_mobile.py
+          fi
       - run: python scripts/package.py
       - uses: actions/setup-node@v4
         if: matrix.os == 'ubuntu-latest'

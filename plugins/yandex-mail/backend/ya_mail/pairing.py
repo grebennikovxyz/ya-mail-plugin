@@ -13,10 +13,12 @@ from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
 from . import accounts
 from .accounts import MODES, Problem, address
-from .transport import connect
+from .transport import verify
 
-FORM = "https://grebennikovxyz.github.io/ya-mail-plugin/"
+FORM = "https://plugins.grebennikov.xyz/ya-ma"
+DIRECT_FORM = FORM + "/connect/"
 TTL = 600
+CLAIM_TTL = 180
 
 
 def encode(data):
@@ -58,10 +60,11 @@ def challenge(email):
     )
     return {
         "url": FORM + "#" + context,
+        "fallback_url": DIRECT_FORM + "#" + context,
         "account": email,
         "expires_in_seconds": TTL,
         "next_tool": "finish_mailbox_connection",
-        "instructions": "Откройте форму, создайте в Яндекс ID пароль приложения типа «Почта» и введите его в форму. Верните в личный чат только полученный код YM1.",
+        "instructions": "Откройте персональную ссылку. Если открылась карточка установки, используйте прямую ссылку fallback_url того же сеанса. Проверьте адрес ящика. Создайте в Яндекс ID пароль приложения типа «Почта» и введите его в форму. Верните в личный чат только полученный код YM1.",
     }
 
 
@@ -80,6 +83,17 @@ def finish(envelope):
             raise Problem(
                 "Срок подключения истёк или код уже использован. Запросите новую форму."
             )
+        claim = secrets.token_hex(16)
+        # Do not hold the writer lock across provider calls. An interrupted process
+        # loses its lease, and a late response cannot consume a subsequent attempt.
+        claimed = db.execute(
+            """INSERT INTO pairing_claims VALUES(?,?,unixepoch()+?)
+               ON CONFLICT(ticket) DO UPDATE SET owner=excluded.owner, expires=excluded.expires
+               WHERE pairing_claims.expires<=unixepoch()""",
+            (ticket, claim, CLAIM_TTL),
+        ).rowcount
+        if not claimed:
+            raise Problem("Проверка этого кода уже выполняется. Дождитесь результата.")
         try:
             key = serialization.load_der_private_key(row["private_key"], password=None)
             label = ("Ya-Ma/1:" + ticket + ":" + row["email"]).encode()
@@ -102,7 +116,13 @@ def finish(envelope):
             raise Problem(
                 "Код не соответствует этой форме. Откройте исходную ссылку."
             ) from None
-        db.execute("DELETE FROM mailbox_pairings WHERE id=?", (ticket,))
-    # Consume before network I/O. A failed login requires a fresh form.
-    connect(row["email"], password, mode, local_store=local)
-    return {"account": row["email"], "mode": mode, "connected": True}
+    try:
+        account = verify(row["email"], password, mode)
+        details = accounts.save(account, local_store=local, ticket=ticket, claim=claim)
+    except BaseException:
+        with accounts.database() as db:
+            db.execute(
+                "DELETE FROM pairing_claims WHERE ticket=? AND owner=?", (ticket, claim)
+            )
+        raise
+    return {"account": row["email"], "mode": mode, "connected": True, **details}

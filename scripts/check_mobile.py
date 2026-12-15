@@ -1,5 +1,6 @@
 """Submit the pairing form in Android Chromium and iOS WebKit emulation."""
 
+import argparse
 import re
 from http.server import HTTPServer
 from threading import Thread
@@ -9,20 +10,65 @@ from playwright.sync_api import expect, sync_playwright
 from ya_mail import web_wizard
 
 
-def sealed_setup(pw, engine, device):
+def check_public(docs):
+    from http.client import HTTPSConnection
+    from urllib.request import urlopen
+
+    from ya_mail import pairing
+    from ya_mail.plugin_catalog import catalog
+
+    assert catalog.guide == "https://plugins.grebennikov.xyz/ya-ma/"
+    assert pairing.FORM == catalog.guide.rstrip("/")
+    assert pairing.DIRECT_FORM == catalog.guide + "connect/"
+    connection = HTTPSConnection("plugins.grebennikov.xyz", timeout=15)
+    try:
+        connection.request("GET", "/ya-ma")
+        response = connection.getresponse()
+        assert (response.status, response.getheader("Location")) == (307, "/ya-ma/connect/"), (
+            "Check the exact /ya-ma nginx route before releasing", response.status, response.getheader("Location")
+        )
+    finally:
+        connection.close()
+    with urlopen(catalog.guide, timeout=15) as response:
+        assert response.status == 200 and response.geturl() == catalog.guide
+        assert b"Ya-Ma" in response.read(200000)
+    for name in ("index.html", "setup.js", "setup.css"):
+        url = pairing.DIRECT_FORM + ("" if name == "index.html" else name)
+        with urlopen(url, timeout=15) as response:
+            assert response.status == 200 and response.geturl() == url
+            if name == "index.html":
+                policy = response.headers.get("Content-Security-Policy", "")
+                assert "connect-src 'none'" in policy and "form-action 'none'" in policy
+            assert response.read(200000).replace(b"\r\n", b"\n") == (
+                docs / name
+            ).read_bytes().replace(b"\r\n", b"\n"), name
+
+
+def sealed_setup(pw, engine, device, public=False):
     from functools import partial
     from http.server import SimpleHTTPRequestHandler
     from pathlib import Path
     from tempfile import TemporaryDirectory
     from urllib.parse import urlsplit
 
-    from ya_mail import accounts, pairing
+    from ya_mail import accounts, pairing, server
+
+    class Entry(SimpleHTTPRequestHandler):
+        def do_GET(self):
+            if self.path == "/ya-ma":
+                self.send_response(307)
+                self.send_header("Location", "/ya-ma/connect/")
+                self.end_headers()
+                return
+            if self.path.startswith("/ya-ma/connect/"):
+                self.path = self.path.removeprefix("/ya-ma/connect")
+            super().do_GET()
 
     docs = Path(__file__).resolve().parents[1] / "docs"
     with (
         TemporaryDirectory() as tmp,
         HTTPServer(
-            ("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, directory=str(docs))
+            ("127.0.0.1", 0), partial(Entry, directory=str(docs))
         ) as static,
     ):
         thread = Thread(target=static.serve_forever, daemon=True)
@@ -30,13 +76,36 @@ def sealed_setup(pw, engine, device):
         try:
             with (
                 patch.object(accounts, "DATA", Path(tmp)),
-                patch.object(pairing, "connect") as connect,
+                patch.object(
+                    pairing,
+                    "verify",
+                    side_effect=lambda email, password, mode: accounts.Account(
+                        email, mode, password
+                    ),
+                ) as verify,
+                patch.object(accounts, "vault"),
             ):
-                fragment = urlsplit(pairing.challenge("qa@example.org")["url"]).fragment
+                session = server.begin_mailbox_connection("qa@example.org")
+                url = session["url"]
+                fragment = urlsplit(url).fragment
+                assert url == pairing.FORM + "#" + fragment
+                assert session["fallback_url"] == pairing.DIRECT_FORM + "#" + fragment
                 browser = engine.launch()
                 try:
                     page = browser.new_page(**pw.devices[device])
-                    page.goto(f"http://127.0.0.1:{static.server_port}/#{fragment}")
+                    target = (
+                        url
+                        if public
+                        else f"http://127.0.0.1:{static.server_port}/ya-ma#{fragment}"
+                    )
+                    allowed = {
+                        target.split("#")[0] + name
+                        for name in ("", "/connect/", "/connect/setup.js", "/connect/setup.css")
+                    }
+                    resources = []
+                    page.on("request", lambda r: resources.append(r.url.split("#")[0]))
+                    page.goto(target)
+                    assert set(resources) == allowed
                     expect(
                         page.get_by_text("Вы подключаете qa@example.org")
                     ).to_be_visible()
@@ -52,10 +121,12 @@ def sealed_setup(pw, engine, device):
                     assert code.startswith("YM1.") and "fixturepass" not in code
                     assert not requests, "Encrypting a password must not send a request"
                     assert pairing.finish(code)["connected"]
-                    connect.assert_called_once_with(
-                        "qa@example.org", "fixturepass", "read", local_store=False
+                    verify.assert_called_once_with(
+                        "qa@example.org", "fixturepass", "read"
                     )
-                    print(f"{device}: encrypted app-password exchange OK")
+                    print(
+                        f"{device}: {'public' if public else 'local'} encrypted app-password exchange OK"
+                    )
                 finally:
                     browser.close()
         finally:
@@ -64,6 +135,17 @@ def sealed_setup(pw, engine, device):
 
 
 def main():
+    from pathlib import Path
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--public",
+        action="store_true",
+        help="Also verify the deployed HTTPS wizard using synthetic credentials",
+    )
+    public = parser.parse_args().public
+    if public:
+        check_public(Path(__file__).resolve().parents[1] / "docs")
     with HTTPServer(("127.0.0.1", 0), web_wizard.handler("fixture-code")) as server:
         thread = Thread(target=server.serve_forever, daemon=True)
         thread.start()
@@ -78,6 +160,8 @@ def main():
                 ):
                     server.connected = False
                     sealed_setup(pw, engine, device)
+                    if public:
+                        sealed_setup(pw, engine, device, public=True)
                     browser = engine.launch()
                     try:
                         page = browser.new_page(**pw.devices[device], locale="ru-RU")

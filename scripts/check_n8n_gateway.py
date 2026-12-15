@@ -1,18 +1,21 @@
 """Exercise the compiled n8n node against a real isolated HTTPS Ya-Ma gateway."""
 
 import os
+import runpy
 import secrets
 import socket
 import subprocess
 import tempfile
 import threading
 import time
+from contextlib import nullcontext
 from pathlib import Path
+from unittest.mock import patch
 
 import trustme
 import uvicorn
-
 from ya_mail import accounts, remote
+from ya_mail import server as backend
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -25,13 +28,17 @@ def check(work):
     localhost.private_key_pem.write_to_path(key)
     localhost.cert_chain_pems[0].write_to_path(cert)
     accounts.DATA = work / "profile"
-    with accounts.database() as db:
-        db.execute(
-            "INSERT INTO accounts VALUES(?,?,?)",
-            ("fixture@example.org", "read", "fixture"),
-        )
+    fixtures = runpy.run_path(str(ROOT / "tests" / "conftest.py"))
+    inbox = fixtures["Box"]()
+    inbox.add()
     token = secrets.token_urlsafe(32)
-    with socket.socket() as sock:
+    with (
+        patch.object(accounts, "vault", return_value=fixtures["Vault"]()),
+        patch.object(backend, "mailbox", lambda _: nullcontext(inbox)),
+        patch.dict(os.environ, LOCALAPPDATA=str(work)),
+        socket.socket() as sock,
+    ):
+        accounts.save(accounts.Account("fixture@example.org", "read", "fixture"))
         sock.bind(("127.0.0.1", 0))
         origin = f"https://127.0.0.1:{sock.getsockname()[1]}"
         server = uvicorn.Server(

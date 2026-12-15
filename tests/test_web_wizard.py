@@ -1,9 +1,25 @@
 import http.client
+import io
 import threading
 from http.server import HTTPServer
 from urllib.parse import urlencode
 
 from ya_mail import web_wizard
+
+
+def test_denied_form_drains_bounded_body_before_reply():
+    setup = web_wizard.handler("fixture")
+    request = object.__new__(setup)
+    request.path = "/"
+    request.server = HTTPServer(("127.0.0.1", 0), setup)
+    with request.server:
+        request.headers = http.client.HTTPMessage()
+        request.headers["Host"] = f"127.0.0.1:{request.server.server_port}"
+        request.headers["Origin"] = "https://other.example"
+        request.headers["Content-Length"] = "5"
+        request.rfile = io.BytesIO(b"bad=1")
+        request.page = lambda status, body: (status, request.rfile.tell())
+        assert request.do_POST() == (403, 5)
 
 
 def test_phone_form_requires_pairing_and_same_origin(monkeypatch):

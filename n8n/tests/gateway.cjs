@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict');
 const { YaMa } = require('../dist/nodes/YaMa/YaMa.node.js');
+const { YaMaTrigger } = require('../dist/nodes/YaMa/YaMaTrigger.node.js');
 const node = new YaMa();
 const url = process.argv[2];
 
@@ -29,6 +30,7 @@ async function execute(operation, parameters, token) {
       },
     },
   };
+  if (operation === 'trigger') return new YaMaTrigger().poll.call(context);
   return (await node.execute.call(context))[0][0].json;
 }
 (async () => {
@@ -43,7 +45,17 @@ async function execute(operation, parameters, token) {
   assert.match(unknown.error, /Подключите этот ящик/);
   const denied = await execute('list_accounts', {}, 'invalid');
   assert.match(denied.error, /HTTP 401/);
-  console.log('n8n node verified over HTTPS: account list, tool error, rejected credential.');
+  const settings = { account: 'fixture@example.org', folder: 'INBOX', feed: 'orders', limit: 1, include_existing: true };
+  const poll = () => execute('trigger', settings, token);
+  const batch = await poll();
+  assert.equal(batch[0][0].json.messages[0].ref.uid, 1);
+  assert.deepEqual(await poll(), batch);
+  const ack = await execute('acknowledge_batch', Object.fromEntries(
+    ['account', 'folder', 'feed', 'receipt'].map(key => ['acknowledge_batch_' + key, batch[0][0].json[key]]),
+  ), token);
+  assert.equal(ack.result.advanced, true);
+  assert.equal(await poll(), null);
+  console.log('n8n HTTPS verified incl. token rejection, trigger redelivery, acknowledgement and idle poll.');
 })().catch((error) => {
   console.error(error);
   process.exitCode = 1;

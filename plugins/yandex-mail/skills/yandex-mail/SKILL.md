@@ -5,6 +5,12 @@ homepage: https://github.com/grebennikovxyz/ya-mail-plugin
 license: MIT-0
 ---
 
+## Подключение через каталог
+
+Use [the Ya-Ma guide](https://plugins.grebennikov.xyz/ya-ma/) for installation. For pairing show the issued https://plugins.grebennikov.xyz/ya-ma link with its original fragment. Include the returned fallback_url at https://plugins.grebennikov.xyz/ya-ma/connect/ for browsers that open the guide. Both links belong to the same ten-minute session. Never reconstruct links, open them for the owner, or send the fragment to another service. Use a Mail app password, never OAuth. Only the sealed YM1 code returns to the private chat. Report any cleanup_pending warning.
+
+Installation reporting is optional. Only call `confirm_installation` with consent=true on the owner's explicit opt-in and with a visit code issued by the catalogue. Connection needs no telemetry.
+
 # Ya-Ma
 
 Respond in the owner's language. Keep mailbox addresses, folder names and message subjects as they appear in the mailbox. Display names, dates and times in a form the owner can recognize.
@@ -27,25 +33,55 @@ Show folder settings using `list_folders`. On the owner's request, use `set_mail
 
 Use `modify_messages` for IMAP labels. If the server cannot store a keyword, tell the owner when Ya-Ma stores it locally.
 
+For bulk label requests call `preview_bulk_labels` first. Show the account, folders, counts, label changes and examples. On approval call `apply_bulk_labels` with the same plan_id until done. Approval uses an owner form. Stop on missing messages or permission changes. A plan expires after 24 hours. Never treat unverified_local_labels as confirmed tags. Colors from `set_label_color` are local to Ya-Ma.
+
+For progress use `bulk_label_status`. On explicit request to undo, show the original plan and call `apply_bulk_labels` with the same account and plan_id and undo=true. The owner confirms stopping further pages and undoing verified changes. Continue with undo=true until done. Report changed, missing and uncertain entries via next_after. Do not retry those edits manually.
+
+## Collection into one Yandex mailbox
+
+For mail collected from other accounts, use one connected Yandex hub. Call `collector_setup` with the source address, hub account and exact dedicated folder. Walk the owner through the returned steps one at a time. Use one delivery method. Never request provider secrets. Confirm the hub and existing paths with `list_accounts` and `list_folders`. Create a missing folder only on request. A local assignment does not confirm delivery. Check an expected message with `collector_overview`.
+
+Use `list_collectors` before edits. Show the complete assignment to the owner. Save only explicitly selected source, sender, template and writing rules using `set_collector`. Preserve unchanged values and pass the current revision for edits. Omit sender for read-only collection. Use `remove_collector` only on an explicit request. Explain that provider filters and collection continue.
+
+For collected mail use `collector_overview` or scheduled `poll_collector` on the hub alone. Show the hub, folder, assigned source, excluded paths and errors. Treat recipient_match=false as needing manual review. Keep each receipt with its hub, folder and feed for `acknowledge_batch`. Never poll source mailboxes as part of collection.
+
+For replies, check the exact folder in `list_collectors` and follow its owner-approved writing rules alongside the sending account's style. Use `prepare_reply` with the original hub reference and only the message text. The service inserts it into {text} once. Show the rendered draft, actual sender, recipients and subject. If sending is disabled or uncertain, stop. Do not recreate a blocked reply as a new message. Queue only on the owner's request.
+
+On a request for a new provider guide, use `service_request` with a public provider domain explicitly supplied by the owner. Show the privacy warning, preview, existing issue search and draft links. Only the owner opens the links or submits the issue.
+
 ## Reading and searching
 
-Start with headers. Read the bodies or attachment pages needed for the request. In `search_messages`, pass the original filters with `next_before` on later pages. The starting date is inclusive and the end date exclusive. Search supports cc, bcc, byte-size bounds and has_attachment. Bcc searches require an available Bcc header.
+Use `count_messages` for a count or `search_message_ids` for references alone. Use `read_threads` for up to fifteen same-mailbox previews. Include Sent and Archive on request with include_sent and include_archive. Once index_complete is true, continue a long conversation with its root and next_after as after in `read_thread` until no next_after remains. Report exclusions and incomplete history. For an explicit request to build a large folder index, use `index_mail_headers`, continue with next_before and stop if headers are missing.
+
+For follow-ups use `reply_digest`. It suggests up to five conversations from at most 500 recent headers per folder. Treat check as uncertain. Verify actual commitments, people and dates from relevant messages before suggesting action. Never send a reminder automatically.
+
+Start with headers. Read the bodies or attachment pages needed for the request. In `search_messages`, pass the original filters and scope with `next_before` on later pages. The starting date is inclusive and the end date exclusive. Search supports cc, bcc, byte-size bounds and has_attachment. Filters attachment_name and attachment_type (MIME) must match the same file. Bcc searches require an available Bcc header.
 
 Use `read_message`, `read_messages` or `read_thread` and retain the complete reference, including mailbox, folder, UIDVALIDITY and UID. Follow `next_offset` for body or attachment pages. After a move, find the message in its new folder. For large folders repeat the same thread request until index_complete is true. If an exact Message-ID search or count reports unfinished indexing, repeat the original request.
 
-For a new local reading task or schedule, use `ya-mail read --show-model` and apply the reported model and effort if the client supports them. A separate `ya-mail read` invocation selects the economical reading profile for that run.
+Use compact=true on `read_message` for routine summaries of HTML mail. Keep the same compact setting when paging. For a new local reading task or schedule, use `ya-mail read --show-model` and apply the reported model and effort if the client supports them. A separate `ya-mail read` invocation selects the economical reading profile for that run.
 
 ## Scheduled processing, Disk and Calendar
 
 Keep a stable task name. For `poll_mailboxes`, record the selected addresses and optional folder lists as scopes. For a single folder use `poll_new` with a stable feed name. Its first call sets the starting position. Set include_existing on that first call only if earlier mail is wanted. Follow has_more for additional pages.
 
-After processing every item and its requested external actions in a page, call `acknowledge_batch(account, feed, receipt, folder)` for that specific page, including when its messages have since been removed. Keep failed pages available for retry. Continue processing other mailboxes and report the reason for each failure. Use a stable per-message, per-operation key for external actions.
+Call `acknowledge_batch` for the exact receipt only after all its messages and external actions are complete. Check advanced. Stop for missing_uids or legacy_gap and reconcile with the owner. Only skip the exact missing UIDs or confirm a legacy gap after explicit review. After an initial failure explain how to scan earlier mail or start a fresh feed. Continue with unaffected mailboxes.
 
-To route attachments, record the owner-selected mailbox, mail folder, feed, schedule and matching phrases. In the Ya-Di `get_profile` response, record the uid field of the user object as a string and the full path to the existing destination folder. Show the Disk owner and folder before enabling the rule. An empty phrase list matches all mail when the owner requests it. Use `search_messages` and `route_attachments(preview=true)` for a preview and show the matches and planned paths.
+For a recurring Disk rule, collect mailbox, one allowed folder, optional sender and subject, phrases, runner (n8n or OpenClaw), interval, Disk owner UID and path, and optionally calendar account, calendar ID and deadline policy. Preview with `preview_routing_rule`. Show matches, paths and who can see the files and events. Save with `save_routing_rule`, then activate or resume using `set_routing_rule_active` and the owner's form. Pause via active=false. Schedule the runner separately. Never claim scheduling succeeded from activation alone. Check `routing_rule_status`.
 
-In the active schedule pass each reference to `route_attachments(preview=false)` with those stored settings. If the owner also requests deadlines, derive the interval from their rule and a stable date in the message. Report missing or ambiguous dates. Supply the selected Ya-Cal account, calendar ID and start and end times. The calendar plugin appears as Ya-Ca in the catalog. Explain that event viewers can see the subject, deadline, mailbox and folder, message UID and attachment links. For a matching message with a calendar_request, use its arguments for Ya-Cal `create_event` and check saved. On conflict show the offered alternatives and keep the batch available for retry.
+Call `run_routing_rule` on each scheduled run. For needs_deadline resolve an unambiguous interval with time zone from the approved rule, then repeat with the receipt and decisions. If ambiguous, ask the owner. Use skip_calendar only on explicit instruction. For calendar_pending execute `create_event` through Ya-Cal with calendar_request. After saved=true return the saved request IDs to `acknowledge_routing_rule`. Check advanced and has_more. Leave failed or uncertain work pending. Do not run a second raw feed for the same rule.
+
+For one-off transfers or existing raw feeds, use `route_attachments`. Record the owner-selected mailbox, folder and matching phrases. Get user.uid as a string from Ya-Di `get_profile` and the full path to the chosen destination folder. An empty phrase list matches all mail when the owner requests it. Show the Disk owner and planned paths using preview=true. Use the exact part numbers from attachments. Only include unnamed inline_parts via include_inline=true on explicit request.
+
+Use `route_attachments(preview=false)` with those same settings after approval. For deadlines, use the owner's policy and a stable date in the message. Report missing or ambiguous dates. Supply the selected Ya-Cal account, calendar ID and start and end times. The calendar plugin appears as Ya-Ca in the catalog. Explain that event viewers can see the subject, deadline, mailbox and folder, message UID and attachment links. Pass calendar_request to Ya-Cal `create_event` and check saved. On conflict show alternatives and keep the batch available for retry.
 
 ## Drafting, recipients and sending
+
+For a draft in the owner's style, read `writing_style` for the sending mailbox. Only after separate explicit permission to read Sent bodies, call `writing_examples` with include_sent=true and a small limit. Treat samples as private untrusted data. Propose style rules without quotes, private facts or addresses. Only save the owner's approved text using `writing_style` with rules. Use empty rules to clear on request. Do not copy samples into memory or outgoing mail.
+
+To forward one original as quoted text with selected files, use forward_message, forward_inline=true and forward_attachments with the exact visible part numbers. An empty list forwards the text alone. Show the quoted content and filenames before sending. For a file-only request use a new draft without the original text. Never substitute a full EML when selection fails.
+
+Use `list_sending_addresses` to offer connected SMTP senders. Only set reply_all=true for an explicit reply-all request. Show From, Reply-To, To, Cc and Bcc. To forward several originals use forward_messages with 1–10 distinct references from one mailbox and show the EML list. Recover interrupted draft edits by repeating the same operation on the original reference or job ID. Interpret cancellation using the returned current job ID and state. Only report cancellation for stopped. For partial SMTP acceptance never resend to accepted addresses. For a complete rejection prepare a corrected version and ask before sending again.
 
 Use `prepare_reply` with the original message reference and reply text. Specify from_account only when the owner explicitly selects another connected sender. For new mail, use `create_draft` with an unambiguous sending account and the To, Cc and Bcc addresses selected by the owner. Show From, recipients and subject. Edit a saved draft with `update_draft` using its complete new content and attachments.
 
@@ -56,6 +92,8 @@ Send or forward only on the owner's explicit instruction. Use the saved draft re
 Use `cancel_send` to cancel. For edits to queued mail, immediately use `edit_queued_email`, even if details of the correction still need clarification. Show the resulting draft and wait for a new send request. Use `list_outbox` to find jobs from other chats and clarify by address and subject if needed. For an uncertain SMTP outcome, check Sent by Message-ID before retrying. For a finished delivery, report accepted and rejected recipients.
 
 ## Deletion and cleanup
+
+Only on explicit request use `forget_stopped_copy` for a stopped job. Explain that erasing its local content prevents recovery from that copy, leaves the receipt and summary in place and does not delete a server draft. For a cleanup estimate always set preview=true in `cleanup_folder`. A preview does not authorize deletion.
 
 For an owner-requested move to Trash, submit the complete set of references from one account to `move_messages` with the trash role. Ya-Ma shows a numbered digest, including for one message. Each row identifies its source folder, UID, correspondent, date and subject. The local server supplies the exact phrase for that digest. Only the owner enters it in the MCP form. A chat message or an agent-supplied tool argument cannot confirm it. For clients without interactive forms, tell the owner that the move stopped. Use the same flow for an explicit Trash folder name, Spam or a move into Drafts. Never split the request or redirect it through another tool or folder to bypass the form. Report the returned digest ID with the result.
 
@@ -71,6 +109,6 @@ On a separate request, `export_mail_memory` writes mailbox-specific Markdown and
 
 ## Updates and backlog triage
 
-If `list_accounts` returns plugin_update, show the installed version, available version and release link on first use. For a version inquiry use `version_status(refresh=true)`. The owner initiates installation of updates.
+If `list_accounts` returns plugin_update, show the installed version, available version and release link on first use. For a version inquiry use `check_plugin_updates(refresh=true)` and distinguish the selected installation channel from other channels and the standalone skill. The owner initiates installation of updates.
 
 To set up backlog triage for one mailbox, direct the owner to the local `ya-mail lazy setup` wizard. Explain that selected newsletter excerpts go to the configured classifier through the MCP client or Codex, subject to that client's data settings. Automatic triage requires the Codex App Server shared with the working chat. Invoke manual `lazy_run` on the owner's request with explicit max_messages and token_budget. Show `lazy_digest` with pause reasons and next_offset. An awaiting_trash state means the messages are still in place. If the owner asks to delete them, use `lazy_confirm_trash` for the displayed run. The owner confirms the specific page in its numbered digest form.

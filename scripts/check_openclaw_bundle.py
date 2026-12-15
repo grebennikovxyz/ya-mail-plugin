@@ -28,6 +28,13 @@ async def check(root, entry, env):
             "begin_mailbox_connection",
             "finish_mailbox_connection",
             "list_accounts",
+            "collector_setup",
+            "set_collector",
+            "list_collectors",
+            "remove_collector",
+            "collector_overview",
+            "poll_collector",
+            "service_request",
         } <= names
         response = await session.call_tool("list_accounts", {})
         assert (
@@ -38,7 +45,7 @@ async def check(root, entry, env):
 
 async def main():
     version = sync(ROOT)
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory(prefix="ya-ma #bundle ") as tmp:
         folder = Path(tmp)
         home = folder / "clean home"
         home.mkdir(mode=0o700)

@@ -125,6 +125,13 @@ def test_manifest_stdio_handshake(tmp_path):
                 "prepare_reply",
                 "mailbox_overview",
                 "poll_mailboxes",
+                "collector_setup",
+                "service_request",
+                "list_collectors",
+                "set_collector",
+                "remove_collector",
+                "collector_overview",
+                "poll_collector",
                 "set_folder_rule",
                 "acknowledge_batch",
             } <= by_name.keys()

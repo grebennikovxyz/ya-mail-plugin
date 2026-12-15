@@ -13,6 +13,7 @@ SYSTEM_ROLES = {
     r"\spam",
     r"\archive",
     r"\all",
+    r"\allmail",
 }
 SYSTEM_ROOTS = {
     "drafts": r"\drafts",
@@ -33,12 +34,16 @@ SYSTEM_ROOTS = {
 
 def rules(email):
     with database() as db:
-        return {
-            r["folder"]: (r["mode"], r["delimiter"])
-            for r in db.execute(
-                "SELECT folder,mode,delimiter FROM folder_rules WHERE email=?", (email,)
-            )
-        }
+        return read_rules(db, email)
+
+
+def read_rules(db, email):
+    return {
+        r["folder"]: (r["mode"], r["delimiter"])
+        for r in db.execute(
+            "SELECT folder,mode,delimiter FROM folder_rules WHERE email=?", (email,)
+        )
+    }
 
 
 def under(folder, parent, delimiter):
@@ -78,12 +83,24 @@ def check_blocked_roots(items):
         )
 
 
+def _listed(client):
+    # XLIST can add special roles to ordinary LIST rows, or omit user folders.
+    listed = client.list_folders()
+    if not client.has_capability("XLIST"):
+        return listed
+    by_name = {name: (list(flags), delim) for flags, delim, name in listed}
+    for flags, delim, name in client.xlist_folders():
+        current, _ = by_name.setdefault(name, ([], delim))
+        current.extend(flag for flag in flags if flag not in current)
+    return [(flags, delim, name) for name, (flags, delim) in by_name.items()]
+
+
 def catalog(client, email, settings=None):
     if settings is None:
         settings = rules(email)
     items = []
     defaults = {}
-    listed = client.list_folders()
+    listed = _listed(client)
     advertised = {f.decode().lower() for flags, _, _ in listed for f in flags}
     if r"\spam" in advertised:
         advertised.add(r"\junk")
@@ -96,24 +113,24 @@ def catalog(client, email, settings=None):
         if lower & SYSTEM_ROLES or (fallback and fallback not in advertised):
             defaults[name] = ("skip", delim)
         items.append(
-            dict(
-                folder=name,
-                delimiter=delim,
-                roles=roles,
-                selectable=r"\noselect" not in lower,
-            )
+            {
+                "folder": name,
+                "delimiter": delim,
+                "roles": roles,
+                "selectable": r"\noselect" not in lower,
+            }
         )
     known = {i["folder"] for i in items}
     for name, (_, delim) in settings.items():
         if name not in known:
             items.append(
-                dict(
-                    folder=name,
-                    delimiter=delim,
-                    roles=[],
-                    selectable=False,
-                    missing=True,
-                )
+                {
+                    "folder": name,
+                    "delimiter": delim,
+                    "roles": [],
+                    "selectable": False,
+                    "missing": True,
+                }
             )
     policies = defaults | settings
     has_block = any(mode == "blocked" for mode, _ in settings.values())
@@ -122,7 +139,7 @@ def catalog(client, email, settings=None):
     )
     for item in items:
         name = item["folder"]
-        aggregate = any(r.lower() == r"\all" for r in item["roles"])
+        aggregate = any(r.lower() in {r"\all", r"\allmail"} for r in item["roles"])
         if unresolved or blocked(name, settings) or (aggregate and has_block):
             mode = "blocked"
         else:
@@ -182,16 +199,9 @@ def verified_role(client, role):
         "trash": {b"\\trash"},
         "spam": {b"\\junk", b"\\spam"},
     }[role]
-    listed = client.list_folders()
     matches = {
         name
-        for attrs, _, name in listed
+        for attrs, _, name in _listed(client)
         if flags.intersection(a.lower() for a in attrs)
     }
-    if not matches and client.has_capability("XLIST"):
-        matches = {
-            name
-            for attrs, _, name in client.xlist_folders()
-            if flags.intersection(a.lower() for a in attrs)
-        }
     return next(iter(matches)) if len(matches) == 1 else None

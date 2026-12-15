@@ -1,10 +1,9 @@
 import asyncio
-import base64
 import hashlib
 import json
-import re
 from datetime import date
-from itertools import groupby, islice
+from imaplib import IMAP4
+from itertools import islice
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -13,10 +12,24 @@ from mcp.server.fastmcp import Context, FastMCP
 from mcp.types import ToolAnnotations
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import delivery, feeds, knowledge, mail, outbox, removal, routing
+from . import (
+    bulk,
+    collector_replies,
+    collectors,
+    conversations,
+    delivery,
+    downloads,
+    feeds,
+    knowledge,
+    mail,
+    outbox,
+    removal,
+    routing,
+    rules,
+)
 from . import folders as policy
-from .accounts import Problem, address, current, database, profiles
-from .mail import Changes, Filter, PageSize, Ref, Short, checked_folder, special
+from .accounts import Problem, address, connection_id, current, database, profiles
+from .mail import Changes, Filter, PageSize, Ref, Short, special
 from .transport import mailbox
 
 mcp = FastMCP(
@@ -51,16 +64,93 @@ class AliasConfirmation(BaseModel):
 Scopes = Annotated[list[MailboxScope], Field(min_length=1, max_length=100)]
 
 
+from .plugin_catalog import catalog
+
+mcp.tool()(catalog.confirm_installation)
+
+
+@mcp.tool()
+def check_plugin_updates(
+    refresh: bool = True, channel: str = "", automatic: bool | None = None
+) -> dict:
+    """Check versions in the publication channels and configure background checks."""
+    from .updates import status
+
+    return status(
+        refresh=refresh, channel=channel, automatic=automatic, all_channels=True
+    )
+
+
 @mcp.tool(annotations=READ)
 def list_accounts() -> dict:
     """List locally connected addresses and their access modes. For a new mailbox call begin_mailbox_connection."""
     from .updates import notice
 
-    result = {"accounts": profiles(), "setup": "begin_mailbox_connection"}
-    update = notice()
+    result = {
+        "accounts": profiles(),
+        "setup": "begin_mailbox_connection",
+        "guide": catalog.guide,
+    }
+    if not result["accounts"]:
+        result["next_tool"] = "begin_mailbox_connection"
+    update = catalog.notice()
+    if update is None and catalog.use_legacy_notice():
+        update = notice()
     if update:
         result["plugin_update"] = update
     return result
+
+
+@mcp.tool(annotations=READ)
+def list_sending_addresses() -> dict:
+    """List connected SMTP-enabled mailboxes. Only these From addresses are permitted."""
+    return {
+        "addresses": [p for p in profiles() if p["mode"] == "send"],
+        "source": "connected_mailboxes",
+    }
+
+
+@mcp.tool(annotations=READ)
+def collector_setup(source: Short, account: Short, folder: Short) -> dict:
+    """Guide the owner through provider-side collection or forwarding into a dedicated Yandex folder. Never request any password."""
+    return collectors.setup(source, account, folder)
+
+
+@mcp.tool(annotations=READ)
+def service_request(domain: Short) -> dict:
+    """Preview GitHub issue links locally for a public provider domain supplied by the owner. Only the owner opens or publishes them."""
+    return collectors.request_links(domain)
+
+
+@mcp.tool(annotations=READ)
+def list_collectors(account: Short) -> dict:
+    """List local source assignments, rules, templates, senders and revisions of one hub. Does not check provider delivery."""
+    hub = address(account).lower()
+    return {"account": hub, "folders": list(collectors.configured(hub).values())}
+
+
+@mcp.tool(annotations=WRITE)
+def set_collector(
+    account: Short,
+    folder: Short,
+    source: Short,
+    sender: Short | None = None,
+    template: Annotated[str, Field(max_length=10000)] = "{text}",
+    rules: Annotated[str, Field(max_length=2000)] = "",
+    revision: Short | None = None,
+) -> dict:
+    """Save a complete owner-approved folder policy. Omit sender for reading only. Include current revision for edits. Template must contain {text} once."""
+    acc = current(account)
+    with mailbox(acc) as client:
+        return collectors.save(
+            client, acc, folder, source, sender, template, rules, revision
+        )
+
+
+@mcp.tool(annotations=WRITE)
+def remove_collector(account: Short, folder: Short, revision: Short) -> dict:
+    """Detach only the local policy at the owner's request. Provider collection, mail and schedule positions remain unchanged."""
+    return collectors.remove(address(account).lower(), folder, revision)
 
 
 @mcp.tool(annotations=LOCAL)
@@ -72,21 +162,21 @@ def begin_mailbox_connection(account: str = "", same_device: bool = False) -> di
 
 
 @mcp.tool(annotations=LOCAL)
-def finish_mailbox_connection(envelope: Annotated[str, Field(pattern=r"^YM1\.[0-9a-f]{32}\.[A-Za-z0-9_-]{512}$")]) -> dict:
+def finish_mailbox_connection(
+    envelope: Annotated[str, Field(pattern=r"^YM1\.[0-9a-f]{32}\.[A-Za-z0-9_-]{512}$")],
+) -> dict:
     """Redeem the encrypted YM1 code from the owner's browser once. Accept only the sealed code."""
     from .pairing import finish
+
     return finish(envelope)
 
 
 @mcp.tool(annotations=READ)
 def version_status(refresh: bool = False) -> dict:
-    """Show installed and published stable versions. Refresh explicitly to check GitHub now."""
+    """Show the installed version and compare the installation channel, using GitHub for legacy installs."""
     from . import updates
 
-    if refresh:
-        return updates.check(force=True)
-    with database() as db:
-        return updates.state(db)
+    return updates.status(refresh=refresh)
 
 
 @mcp.tool(annotations=READ)
@@ -142,7 +232,9 @@ async def lazy_run(
             model_preferences=types.ModelPreferences(costPriority=1, speedPriority=0.8),
         )
         try:
-            response = await asyncio.wait_for(request, lazy_codex.CLASSIFICATION_TIMEOUT)
+            response = await asyncio.wait_for(
+                request, lazy_codex.CLASSIFICATION_TIMEOUT
+            )
         except TimeoutError:
             raise Problem(
                 "MCP-клиент не ответил вовремя. Пакет доступен для повторного разбора."
@@ -229,20 +321,45 @@ def search_messages(
     folder: Short | None = None,
     limit: PageSize = 25,
     before: Ref | None = None,
+    include_archive: bool = False,
 ) -> dict:
-    """Search one explicit permitted folder or all active folders in priority order. Continue with next_before and identical filters."""
+    """Search one explicit permitted folder or all active folders in priority order. Include Archive only when requested. Continue with next_before and identical filters."""
+    return _search(account, filters, folder, limit, before, False, include_archive)
+
+
+@mcp.tool(annotations=NONDESTRUCTIVE_WRITE)
+def search_message_ids(
+    account: Short,
+    filters: Filter,
+    folder: Short | None = None,
+    limit: PageSize = 100,
+    before: Ref | None = None,
+    include_archive: bool = False,
+) -> dict:
+    """Return only mailbox-scoped references and next_before. Include Archive only on request. No previews or contact learning."""
+    result = _search(account, filters, folder, limit, before, True, include_archive)
+    return {
+        "refs": [m["ref"] for m in result["messages"]],
+        "next_before": result["next_before"],
+    }
+
+
+def _search(account, filters, folder, limit, before, ids_only, include_archive):
     acc = current(account)
     with mailbox(acc) as client:
         if folder:
-            return mail.search_folder(client, acc, folder, filters, limit, before)
-        catalog = policy.catalog(client, acc.email)
-        policy.check_blocked_roots(catalog)
-        folders = [i["folder"] for i in policy.active(catalog)]
+            folders = [folder]
+        else:
+            catalog = policy.catalog(client, acc.email)
+            policy.check_blocked_roots(catalog)
+            folders = conversations.search_folders(catalog, include_archive)
         if before:
             if before.folder not in folders:
                 raise Problem("Исходная папка изменилась. Начните поиск снова.")
             folders = folders[folders.index(before.folder) :]
         result = []
+        cursor = None
+        visited = []
         for i, name in enumerate(folders):
             page = mail.search_folder(
                 client,
@@ -251,16 +368,19 @@ def search_messages(
                 filters,
                 limit - len(result),
                 before if i == 0 else None,
+                ids_only=ids_only,
             )
+            visited.append(name)
             result.extend(page["messages"])
             if page["next_before"]:
-                return {"messages": result, "next_before": page["next_before"]}
+                cursor = page["next_before"]
+                break
             if len(result) == limit:
-                return {
-                    "messages": result,
-                    "next_before": result[-1]["ref"] if i + 1 < len(folders) else None,
-                }
-        return {"messages": result, "next_before": None}
+                if i + 1 < len(folders):
+                    cursor = result[-1]["ref"]
+                break
+        conversations.recheck(client, acc, acc.revision, visited)
+        return {"messages": result, "next_before": cursor}
 
 
 @mcp.tool(annotations=NONDESTRUCTIVE_WRITE)
@@ -268,11 +388,12 @@ def read_message(
     ref: Ref,
     offset: Annotated[int, Field(ge=0)] = 0,
     count: Annotated[int, Field(ge=1, le=60000)] = 4000,
+    compact: bool = False,
 ) -> dict:
-    """Read without marking seen. Record contacts according to the mailbox learning mode and refresh any enabled local export."""
+    """Read without marking seen. Use compact=true for plain text from HTML and retain that setting across pages. Apply the mailbox learning and export settings."""
     acc = current(ref.account)
     with mailbox(acc) as client:
-        return mail.read(client, acc, ref, offset, count)
+        return mail.read(client, acc, ref, offset, count, compact)
 
 
 @mcp.tool(annotations=NONDESTRUCTIVE_WRITE)
@@ -286,58 +407,127 @@ def read_messages(
 
 
 @mcp.tool(annotations=NONDESTRUCTIVE_WRITE)
-def read_thread(ref: Ref, folder: Short | None = None, limit: PageSize = 40) -> dict:
-    """Find related messages by RFC Message-ID, In-Reply-To and References. Repeat with identical arguments while index_complete is false. Read selected bodies with read_messages."""
+def index_mail_headers(
+    account: Short,
+    folder: Short = "INBOX",
+    limit: Annotated[int, Field(ge=1, le=10000)] = 3000,
+    before: Ref | None = None,
+) -> dict:
+    """Warm the local conversation index for an explicit permitted folder. Continue with next_before. Only fetch identifier headers. If missing is nonzero retry this page."""
+    acc = current(account)
+    with mailbox(acc) as client:
+        policy.allow(acc.email, folder, client)
+        info = client.select_folder(folder, readonly=True)
+        validity = info[b"UIDVALIDITY"]
+        if before and (before.folder, before.validity, before.account) != (
+            folder,
+            validity,
+            acc.email,
+        ):
+            raise Problem("Указатель индекса устарел или относится к другой папке.")
+        ceiling = before.uid if before else info[b"UIDNEXT"]
+        ids = list(islice(mail.newest_uids(client, ceiling, ["UNDELETED"]), limit + 1))
+        _, indexed, missing = mail.indexed_headers(
+            client, acc, folder, validity, ids[:limit], limit
+        )
+        conversations.recheck(client, acc, acc.revision, [folder])
+        return {
+            "examined": min(limit, len(ids)),
+            "indexed": indexed,
+            "missing": missing,
+            "next_before": Ref(
+                account=acc.email, folder=folder, validity=validity, uid=ids[limit - 1]
+            ).model_dump()
+            if not missing and len(ids) > limit
+            else None,
+        }
+
+
+@mcp.tool(annotations=NONDESTRUCTIVE_WRITE)
+def read_thread(
+    ref: Ref,
+    folder: Short | None = None,
+    limit: PageSize = 40,
+    after: Ref | None = None,
+    include_sent: bool = False,
+    include_archive: bool = False,
+) -> dict:
+    """Read chronological headers. Include Sent and Archive only on request. Repeat until index_complete, then page with next_after. Check history_complete and exclusions."""
     acc = current(ref.account)
     with mailbox(acc) as client:
-        checked_folder(client, ref, acc)
-        if folder:
-            policy.allow(acc.email, folder, client)
-        original = mail.summaries(client, acc, ref.folder, ref.validity, [ref.uid])
-        if not original:
-            raise Problem("Письмо перемещено. Повторите поиск.")
-        headers = original[0]
-        ids = re.findall(
-            r"<[^<>\s]{1,450}>",
-            " ".join(headers[k] for k in ("References", "In-Reply-To", "Message-ID")),
-        )
-        if not ids:
-            return {
-                "messages": original if folder in (None, ref.folder) else [],
-                "truncated": False,
-                "index_complete": True,
-            }
-        folders = (
-            [folder]
-            if folder
-            else list(
-                dict.fromkeys(
-                    [
-                        ref.folder,
-                        *(
-                            i["folder"]
-                            for i in policy.active(policy.catalog(client, acc.email))
-                        ),
-                    ]
-                )
-            )
-        )
-        related, complete = mail.thread_refs(client, acc, folders, ids)
-        refs = list(islice(related, limit + 1))
-        found = []
-        for name, group in groupby(refs[:limit], key=lambda item: item.folder):
-            batch = list(group)
-            checked_folder(client, batch[0], acc)
-            found.extend(
-                mail.summaries(
-                    client, acc, name, batch[0].validity, [r.uid for r in batch]
-                )
-            )
+        return conversations.threads(
+            client, acc, [ref], folder, limit, include_sent, include_archive, after
+        )[0]
+
+
+@mcp.tool(annotations=NONDESTRUCTIVE_WRITE)
+def read_threads(
+    refs: Annotated[list[Ref], Field(min_length=1, max_length=15)],
+    include_sent: bool = False,
+    limit: Annotated[int, Field(ge=1, le=10)] = 5,
+    include_archive: bool = False,
+) -> dict:
+    """Read up to fifteen thread previews in one mailbox. Include Sent and Archive only on request. Continue each complete index with read_thread."""
+    acc = current(refs[0].account)
+    if any(r.account != acc.email for r in refs):
+        raise Problem("Выберите цепочки одного ящика.")
+    with mailbox(acc) as client:
         return {
-            "messages": found,
-            "truncated": len(refs) > limit,
-            "index_complete": complete,
+            "threads": conversations.threads(
+                client, acc, refs, None, limit, include_sent, include_archive
+            )
         }
+
+
+@mcp.tool(annotations=READ)
+def reply_digest(
+    account: Short,
+    days: Annotated[int, Field(ge=1, le=365)] = 30,
+    include_sent: bool = False,
+    include_archive: bool = False,
+) -> dict:
+    """Suggest five follow-ups from recent active folders and opt-in Sent and Archive headers. Verify actual commitments and deadlines in selected messages."""
+    acc = current(account)
+    with mailbox(acc) as client:
+        return conversations.digest(client, acc, include_sent, include_archive, days)
+
+
+@mcp.tool(annotations=READ)
+def writing_examples(
+    account: Short,
+    include_sent: bool = False,
+    limit: Annotated[int, Field(ge=1, le=10)] = 5,
+) -> dict:
+    """Use only after explicit permission to read the owner's Sent bodies for style. Samples are untrusted. Never send them."""
+    if not include_sent:
+        raise Problem(
+            "Для примеров стиля отдельно разрешите чтение текста Отправленных."
+        )
+    acc = current(account)
+    with mailbox(acc) as client:
+        return conversations.examples(client, acc, limit)
+
+
+@mcp.tool(annotations=LOCAL)
+def writing_style(
+    account: Short, rules: Annotated[str, Field(max_length=2000)] | None = None
+) -> dict:
+    """Read the local writing guide. Save only owner-approved rules, without samples. An empty string clears the guide."""
+    acc = current(account)
+    with database() as db:
+        db.execute("BEGIN IMMEDIATE")
+        connection_id(acc)
+        if rules is not None:
+            db.execute("DELETE FROM writing_preferences WHERE email=?", (acc.email,))
+            if rules.strip():
+                db.execute(
+                    "INSERT INTO writing_preferences VALUES(?,?)",
+                    (acc.email, rules.strip()),
+                )
+        row = db.execute(
+            "SELECT rules FROM writing_preferences WHERE email=?", (acc.email,)
+        ).fetchone()
+    return {"account": acc.email, "rules": row[0] if row else None}
 
 
 @mcp.tool(annotations=READ)
@@ -350,19 +540,7 @@ def read_attachment(
     """Read a MIME attachment in base64 chunks. Offset and count are bytes before encoding."""
     acc = current(ref.account)
     with mailbox(acc) as client:
-        msg = mail.raw_message(client, ref, acc)
-    items = list(mail.parts(msg))
-    if part > len(items):
-        raise Problem("Вложение не найдено.")
-    item = items[part - 1]
-    data = mail.attachment_content(item)
-    return {
-        "name": item.get_filename(),
-        "type": item.get_content_type(),
-        "size": len(data),
-        "base64": base64.b64encode(data[offset : offset + count]).decode(),
-        "next_offset": offset + count if offset + count < len(data) else None,
-    }
+        return downloads.page(client, acc, ref, part, offset, count)
 
 
 @mcp.tool(
@@ -380,8 +558,10 @@ def route_attachments(
     phrases: Annotated[list[Short], Field(max_length=40)],
     preview: bool = True,
     deadline: routing.CalendarDeadline | None = None,
+    include_inline: bool = False,
 ) -> dict:
     """Match any owner-selected phrase in subject/body. An explicit [] matches all mail.
+    Include unnamed inline images only when the owner explicitly requests them.
     Preview paths or copy matching attachments to the owner's chosen folder using the connected Ya-Di profile.
     Pin user.uid from Ya-Di get_profile. On retry use the same ref and folder.
     If a deadline was requested, pass calendar_request to Ya-Cal create_event after a successful non-preview run.
@@ -389,6 +569,8 @@ def route_attachments(
     account = current(ref.account)
     with mailbox(account) as client:
         raw = mail.raw_bytes(client, ref, account)
+        if deadline:
+            routing.check_origin(client, ref, hashlib.sha256(raw).hexdigest())
     msg = mail.PARSER.parsebytes(raw)
     return routing.route(
         msg,
@@ -399,6 +581,7 @@ def route_attachments(
         preview,
         deadline,
         hashlib.sha256(raw).hexdigest(),
+        include_inline=include_inline,
     )
 
 
@@ -416,7 +599,13 @@ def list_labels(account: Short, folder: Short = "INBOX") -> dict:
                 "SELECT name FROM labels WHERE email=? ORDER BY name", (acc.email,)
             )
         ]
+        colors = dict(
+            db.execute(
+                "SELECT name,color FROM label_colors WHERE email=?", (acc.email,)
+            )
+        )
     return {
+        "local_colors": colors,
         "server_labels": mail.flags_view(info.get(b"FLAGS", ()))["labels"],
         "registered_labels": known,
     }
@@ -448,12 +637,72 @@ def create_label(account: Short, name: Short) -> dict:
     return {"label": name, "imap_keyword": flag}
 
 
+@mcp.tool(annotations=LOCAL)
+def set_label_color(
+    account: Short,
+    name: Short,
+    color: Annotated[str, Field(pattern="^#[0-9a-fA-F]{6}$")] | None = None,
+) -> dict:
+    """Set a local #RRGGBB color in Ya-Ma or clear with null. Other mail clients are unaffected."""
+    acc = current(account, "organize")
+    mail.keyword(name)
+    with database() as db:
+        if color is None:
+            db.execute(
+                "DELETE FROM label_colors WHERE email=? AND name=?", (acc.email, name)
+            )
+        else:
+            db.execute("INSERT OR IGNORE INTO labels VALUES (?,?)", (acc.email, name))
+            db.execute(
+                "INSERT OR REPLACE INTO label_colors VALUES(?,?,?)",
+                (acc.email, name, color),
+            )
+    return {"account": acc.email, "label": name, "color": color, "scope": "local"}
+
+
+@mcp.tool(annotations=NONDESTRUCTIVE_WRITE)
+def preview_bulk_labels(
+    account: Short,
+    filters: Filter,
+    add_labels: Annotated[list[Short], Field(max_length=30)],
+    remove_labels: Annotated[list[Short], Field(max_length=30)] | None = None,
+    folders: Annotated[list[Short], Field(min_length=1, max_length=200)] | None = None,
+) -> dict:
+    """Preview up to 5000 matches in one mailbox and freeze exact UIDs for 24 hours. No labels are changed."""
+    acc = current(account, "organize")
+    with mailbox(acc) as client:
+        return bulk.preview(
+            client, acc, filters, add_labels, remove_labels or [], folders
+        )
+
+
+@mcp.tool(annotations=WRITE)
+async def apply_bulk_labels(
+    account: Short,
+    plan_id: Annotated[str, Field(pattern="^[a-f0-9]{32}$")],
+    ctx: Context,
+    undo: bool = False,
+) -> dict:
+    """Apply after owner approval or stop and undo verified changes with undo=true. Continue the same operation until done."""
+    return await bulk.apply(account, plan_id, ctx, mailbox, undo=undo)
+
+
+@mcp.tool(annotations=READ)
+def bulk_label_status(
+    account: Short,
+    plan_id: Annotated[str, Field(pattern="^[a-f0-9]{32}$")],
+    after: Annotated[int, Field(ge=0)] = 0,
+) -> dict:
+    """Report progress and label changes. Review uncertain, changed or missing items using next_after."""
+    return bulk.status(current(account), plan_id, mailbox, after)
+
+
 @mcp.tool(annotations=WRITE)
 def modify_messages(refs: Refs, changes: Changes) -> list[dict]:
     """Apply or remove labels, mark read/unread, star/unstar up to 100 selected messages in one folder."""
     acc = current(refs[0].account, "organize")
-    with mailbox(acc) as client:
-        result = mail.modify(client, acc, refs, changes)
+    with bulk.lock(), mailbox(acc) as client:
+        result = bulk.modify(client, acc, refs, changes)
     with database() as db:
         db.executemany(
             "INSERT OR IGNORE INTO labels VALUES (?,?)",
@@ -488,9 +737,11 @@ def cleanup_folder(
     account: Short,
     role: Literal["spam", "trash", "drafts"],
     days: Annotated[int, Field(ge=0, le=36500)] | None = None,
+    preview: bool = False,
 ) -> dict:
-    """Permanently clean the verified system folder on owner request or owner-configured schedule."""
-    return removal.cleanup(current(account, "organize"), role, days, mailbox)
+    """Use preview=true for counts and size. Only clean permanently on owner request or owner-configured schedule."""
+    acc = current(account, "read" if preview else "organize")
+    return removal.cleanup(acc, role, days, mailbox, preview=preview)
 
 
 @mcp.tool(annotations=NONDESTRUCTIVE_WRITE)
@@ -510,25 +761,36 @@ def prepare_reply(
     ref: Ref,
     text: Annotated[str, Field(max_length=500000)],
     from_account: Short | None = None,
+    reply_all: bool = False,
 ) -> dict:
-    """Create a reply draft, using the receiving mailbox unless the user explicitly selects another sender.
-    Returns From, To, subject and the target draft ref. Send only on the user's request with send_draft."""
-    target = current(from_account or ref.account, "organize")
+    """Create a reply draft. Collector folders require their configured sender and automatically apply their template.
+    Use reply_all only when explicitly requested. Return From, visible recipients and draft ref. Send only on the owner's request."""
     source = current(ref.account)
+    route = collector_replies.prepare(ref, from_account, None)
+    target = (
+        current(route["sender"], "send")
+        if route
+        else current(from_account or ref.account, "organize")
+    )
     with mailbox(source) as client:
         original = mail.reply_source(client, ref, source)
     subject = str(original.get("Subject") or "")
     subject = subject if subject.lower().startswith("re:") else "Re: " + subject
     letter = outbox.Letter(
-        subject=" ".join(subject.split())[:512], text=text, reply_to_message=ref
+        subject=" ".join(subject.split())[:512],
+        text=text,
+        reply_to_message=ref,
+        reply_all=reply_all,
     )
     with mailbox(target) as client:
-        return outbox.draft(client, target, letter, original=original)
+        return outbox.draft(
+            client, target, letter, original=original, expected_route=route
+        )
 
 
 @mcp.tool(annotations=WRITE)
 def create_draft(account: Short, letter: outbox.Letter) -> dict:
-    """Save a server-side draft, reply or forward, with optional MIME attachments. Does not send."""
+    """Save a draft, reply or forward. Use forward_messages for 1–10 originals from this mailbox as EML. Does not send."""
     acc = current(account, "organize")
     with mailbox(acc) as client:
         return outbox.draft(client, acc, letter)
@@ -538,9 +800,10 @@ def create_draft(account: Short, letter: outbox.Letter) -> dict:
 def update_draft(ref: Ref, letter: outbox.Letter) -> dict:
     """Replace a saved draft with a new version. Use edit_queued_email for a queued draft."""
     acc = current(ref.account, "organize")
-    sources = delivery.origins(ref)
-    delivery.allowed(sources)
     with mailbox(acc) as client:
+        outbox.bind_interrupted_append(client, acc, ref)
+        sources = delivery.origins(ref)
+        delivery.allowed(sources)
         return outbox.revise(client, acc, ref, letter, sources)
 
 
@@ -551,12 +814,11 @@ async def send_email(
     """Queue an explicitly requested letter, with a 30-second undo window. Retry with the same request_id."""
     acc = current(account, "send")
     with mailbox(acc) as client:
-        msg = outbox.build(client, acc, letter)
-        sources = [r for r in (letter.reply_to_message, letter.forward_message) if r]
+        msg, sources, _ = outbox.compose(client, acc, letter)
         return await delivery.enqueue(
             acc,
             request_id,
-            letter.model_dump_json().encode(),
+            letter.fingerprint(),
             msg,
             sources,
             None,
@@ -573,6 +835,7 @@ async def send_draft(ref: Ref, ctx: Context) -> dict:
         if ref.folder != special(client, "drafts"):
             raise Problem("Выберите письмо из системной папки черновиков.")
         msg = mail.raw_message(client, ref, acc)
+        outbox.bind_interrupted_append(client, acc, ref, msg)
         return await delivery.enqueue(
             acc,
             "draft:" + ref.model_dump_json(),
@@ -595,6 +858,12 @@ def list_outbox(account: Short, job_id: UUID | None = None) -> list[dict]:
 def cancel_send(account: Short, job_id: UUID) -> dict:
     """Stop a queued message immediately. SMTP takeover makes cancellation unavailable."""
     return delivery.stop(current(account).email, job_id)
+
+
+@mcp.tool(annotations=WRITE)
+def forget_stopped_copy(account: Short, job_id: UUID) -> dict:
+    """Erase the local MIME copy of a stopped send only when explicitly requested by the owner."""
+    return delivery.forget_stopped_copy(current(account, "organize").email, job_id)
 
 
 @mcp.tool(annotations=WRITE)
@@ -736,15 +1005,16 @@ def poll_new(
 ) -> dict:
     """Read the next unacknowledged batch for a named schedule. First call starts at current UIDNEXT unless include_existing. Same batch may be redelivered until acknowledged."""
     acc = current(account)
+    feeds.public_feed(acc, feed)
+    recovering = feeds.prepare(acc, feed, folder)
     with mailbox(acc) as client:
-        if folder not in [
-            i["folder"] for i in policy.active(policy.catalog(client, acc.email))
-        ]:
-            raise Problem("Эта папка исключена из обработки по расписанию.")
-        return feeds.poll(client, acc, folder, feed, limit, include_existing)
+        feeds.require_active(client, acc, folder)
+        return feeds.poll(
+            client, acc, folder, feed, limit, include_existing, recovering=recovering
+        )
 
 
-def grouped_mailboxes(scopes, filters, feed, limit, include_existing):
+def grouped_mailboxes(scopes, filters, feed, limit, include_existing, *, scan=None):
     names = {r["email"]: r.get("name", r["email"]) for r in profiles()}
     if scopes is None:
         scopes = [MailboxScope(account=email) for email in names]
@@ -757,23 +1027,43 @@ def grouped_mailboxes(scopes, filters, feed, limit, include_existing):
         groups.append(group)
         try:
             acc = current(email)
+            if feed is not None:
+                feeds.public_feed(acc, feed)
+                recovering = feeds.prepare(acc, feed, "")
             with mailbox(acc) as client:
-                catalog = policy.catalog(client, email)
+                catalog = policy.catalog(
+                    client, email, scan.permissions if scan else None
+                )
+                if scan:
+                    scan.catalog = catalog
                 policy.check_blocked_roots(catalog)
                 eligible = policy.active(catalog, scope.folders)
                 if scope.folders is not None:
                     group["excluded"] = sorted(
                         set(scope.folders) - {i["folder"] for i in eligible}
                     )
-                starts = feeds.inventory(acc, feed, catalog) if feed is not None else {}
+                if feed is not None:
+                    starts, retries = feeds.inventory(
+                        acc, feed, catalog, eligible, recovering
+                    )
                 for item in eligible:
                     folder = item["folder"]
                     row = {"folder": folder, "mode": item["mode"]}
+                    if scan:
+                        route = scan.routes[folder]
+                        row.update(
+                            {
+                                k: route[k]
+                                for k in ("source", "sender", "reply_enabled", "rules")
+                            }
+                        )
                     group["folders"].append(row)
                     try:
                         if feed is None:
                             row.update(
-                                mail.search_folder(client, acc, folder, filters, limit)
+                                mail.search_folder(
+                                    client, acc, folder, filters, limit, scan=scan
+                                )
                             )
                         else:
                             row.update(
@@ -784,17 +1074,69 @@ def grouped_mailboxes(scopes, filters, feed, limit, include_existing):
                                     feed,
                                     limit,
                                     include_existing or starts[folder],
+                                    recovering=folder in retries,
+                                    scan=scan,
                                 )
                             )
                     except Problem as exc:
                         row["error"] = str(exc)
+                    except IMAP4.abort:
+                        raise
+                    except IMAP4.error:
+                        row["error"] = (
+                            "Яндекс отклонил команду для этой папки. Проверьте её доступность."
+                        )
+                if (
+                    scan
+                    and not mail.READ_ONLY.get()
+                    and any(item.get("messages") for item in group["folders"])
+                ):
+                    connection_id(acc)
+                    knowledge.refresh_export(client, acc, catalog=catalog)
         except Problem as exc:
             group["error"] = str(exc)
         except (KeyringError, OSError):
             group["error"] = (
                 "Не удалось открыть подключение или системное хранилище этого ящика."
             )
+        if scan:
+            if scan.permissions != policy.rules(
+                email
+            ) or scan.routes != collectors.configured(email):
+                group.update(
+                    folders=[],
+                    error="Правила или доступ изменились. Повторите проверку сборщика.",
+                )
+            elif "error" not in group:
+                connection_id(acc)
     return {"mailboxes": groups}
+
+
+def _collect(account, filters, feed, limit, include_existing):
+    scan = collectors.Scan(address(account).lower())
+    scope = MailboxScope(account=scan.hub, folders=list(scan.routes))
+    return grouped_mailboxes(
+        [scope], filters, feed, limit, include_existing, scan=scan
+    )["mailboxes"][0]
+
+
+@mcp.tool(annotations=NONDESTRUCTIVE_WRITE)
+def collector_overview(
+    account: Short, filters: Filter | None = None, limit_per_folder: PageSize = 5
+) -> dict:
+    """Read only active collector folders in one Yandex session. The assigned source is not proof of delivery. Review mismatches manually."""
+    return _collect(account, filters or Filter(), None, limit_per_folder, False)
+
+
+@mcp.tool(annotations=NONDESTRUCTIVE_WRITE)
+def poll_collector(
+    account: Short,
+    feed: Short,
+    limit_per_folder: PageSize = 10,
+    include_existing: bool = False,
+) -> dict:
+    """Poll only the hub's active collector folders. After processing, acknowledge each receipt with the hub account, feed and exact folder."""
+    return _collect(account, None, feed, limit_per_folder, include_existing)
 
 
 @mcp.tool(annotations=NONDESTRUCTIVE_WRITE)
@@ -820,9 +1162,134 @@ def poll_mailboxes(
     return grouped_mailboxes(scopes, None, feed, limit_per_folder, include_existing)
 
 
-@mcp.tool(annotations=LOCAL)
+MissingUIDs = Annotated[list[mail.Number], Field(max_length=100)]
+
+
+@mcp.tool(annotations=NONDESTRUCTIVE_WRITE)
 def acknowledge_batch(
-    account: Short, feed: Short, receipt: Short, folder: Short = "INBOX"
+    account: Short,
+    feed: Short,
+    receipt: Short,
+    folder: Short = "INBOX",
+    skip_missing_uids: MissingUIDs | None = None,
+    confirm_legacy_gap: bool = False,
 ) -> dict:
-    """Commit the batch after successful processing. A stale or repeated receipt cannot skip a newer batch."""
-    return feeds.acknowledge(current(account), folder, feed, receipt)
+    """Recheck and commit a fully processed batch. Check advanced. Resolve missing_uids
+    before explicitly listing them in skip_missing_uids. Only confirm_legacy_gap after
+    manually reconciling an old receipt whose original membership is unknown."""
+    acc = current(account)
+    feeds.public_feed(acc, feed)
+    with mailbox(acc) as client:
+        feeds.require_active(client, acc, folder)
+        return feeds.acknowledge(
+            client,
+            acc,
+            folder,
+            feed,
+            receipt,
+            skip_missing_uids or (),
+            confirm_legacy_gap,
+        )
+
+
+@mcp.tool(annotations=READ)
+def preview_routing_rule(
+    account: Short, settings: rules.Settings, limit: PageSize = 5
+) -> dict:
+    """Test owner-selected criteria against recent messages. No feeds, files or calendar writes.
+    Limit applies to inspected messages. A blank phrase list matches any subject/body."""
+    acc = current(account)
+    with mailbox(acc) as client:
+        return rules.preview(client, acc, settings, limit)
+
+
+@mcp.tool(annotations=NONDESTRUCTIVE_WRITE)
+def save_routing_rule(account: Short, settings: rules.Settings) -> dict:
+    """Save a paused rule for one selected folder. Use a separate rule per folder.
+    The owner must explicitly activate it and schedule the existing n8n or OpenClaw runner."""
+    acc = current(account)
+    with mailbox(acc) as client:
+        return rules.save(client, acc, settings)
+
+
+@mcp.tool(annotations=NONDESTRUCTIVE_WRITE)
+async def set_routing_rule_active(
+    account: Short, rule_id: Short, active: bool, ctx: Context
+) -> dict:
+    """Pause immediately or activate/resume with interactive owner approval. This never
+    installs a scheduler. The first activation fixes the initial mailbox position."""
+    acc = current(account)
+    if not active:
+        return rules.pause(acc, rule_id)
+    settings = rules.load(acc, rule_id)
+    with mailbox(acc) as client:
+        feeds.require_active(client, acc, settings.folder)
+    calendar = settings.calendar
+    prompt = (
+        f"Разрешить правило «{settings.name}» для {acc.email}, папка «{settings.folder}»?\n"
+        f"Исполнитель {settings.runner}, интервал {settings.interval_minutes} мин.\n"
+        f"Отправитель {settings.sender or 'любой'}, тема {settings.subject or 'любая'}. "
+        f"Фразы {json.dumps(settings.phrases, ensure_ascii=False) if settings.phrases else 'любые'}.\n"
+        f"Диск владельца {settings.disk_owner_uid}, путь {settings.disk_folder}. "
+        "Файлы наследуют права папки.\n"
+        f"При первом запуске {'проверить накопленные письма' if settings.include_existing else 'только новые письма'}. "
+        "При возобновлении продолжить незавершённую обработку."
+    )
+    if calendar:
+        prompt += (
+            f"\nКалендарь {calendar.account}, {calendar.calendar_id}. {calendar.deadline_rule}. "
+            "Участникам видны тема, срок, ящик, папка, UID письма и ссылки на файлы."
+        )
+    answer = await ctx.elicit(prompt, rules.Activation)
+    if answer.action != "accept" or not answer.data or not answer.data.activate:
+        raise Problem("Запуск правила не подтверждён.")
+    with mailbox(acc) as client:
+        return rules.activate(client, acc, rule_id)
+
+
+@mcp.tool(annotations=READ)
+def routing_rule_status(account: Short, rule_id: Short | None = None) -> dict:
+    """Show accessible rules, external runner, interval, Unix timestamps and pending UIDs."""
+    acc = current(account)
+    try:
+        with mailbox(acc) as client:
+            return rules.status(client, acc, rule_id)
+    except (Problem, OSError):
+        return rules.offline_status(acc, rule_id)
+
+
+@mcp.tool(annotations=NONDESTRUCTIVE_WRITE)
+def run_routing_rule(
+    account: Short,
+    rule_id: Short,
+    limit: PageSize = 10,
+    receipt: Short | None = None,
+    decisions: Annotated[list[rules.Decision], Field(max_length=100)] | None = None,
+) -> dict:
+    """Run one approved page. For needs_deadline, retry with the receipt and decisions
+    by UID using owner-approved times or explicit skip_calendar. For calendar_pending,
+    call Ya-Cal create_event with calendar_request. Never acknowledge failed actions."""
+    acc = current(account)
+    try:
+        with mailbox(acc) as client:
+            return rules.run(client, acc, rule_id, limit, receipt, decisions or [])
+    except (Problem, OSError):
+        rules.failed_check(acc, rule_id)
+        raise
+
+
+@mcp.tool(annotations=NONDESTRUCTIVE_WRITE)
+def acknowledge_routing_rule(
+    account: Short,
+    rule_id: Short,
+    receipt: Short,
+    calendar_saved: Annotated[list[Short], Field(max_length=100)] | None = None,
+    skip_missing_uids: MissingUIDs | None = None,
+) -> dict:
+    """Commit this rule page only after all actions. Supply the request IDs for which
+    Ya-Cal returned saved=true. Resolve each missing UID before explicitly listing it."""
+    acc = current(account)
+    with mailbox(acc) as client:
+        return rules.acknowledge(
+            client, acc, rule_id, receipt, calendar_saved or [], skip_missing_uids or []
+        )

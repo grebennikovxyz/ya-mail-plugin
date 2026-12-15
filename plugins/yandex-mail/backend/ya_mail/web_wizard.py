@@ -1,9 +1,9 @@
 """Temporary setup form on loopback, also usable via a personal SSH tunnel."""
 
 import hmac
-import time
 import secrets
 import sys
+import time
 from html import escape
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qs, urlsplit
@@ -103,6 +103,13 @@ def handler(pairing_code, *, public_origin=None, path="/", email="", deadline=No
             self.page(200, form)
 
         def do_POST(self):
+            # Closing a socket with unread form bytes can reset the connection
+            # before the browser sees a rejection. Never parse an untrusted form.
+            try:
+                size = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                size = 0
+            body = self.rfile.read(size) if 0 < size <= 4096 else b""
             if not self.allowed() or self.headers.get("Origin") != self.origin:
                 return self.page(403, "Откройте страницу по адресу из терминала.")
             if getattr(self.server, "connected", False) or (
@@ -114,11 +121,10 @@ def handler(pairing_code, *, public_origin=None, path="/", email="", deadline=No
             if self.headers.get_content_type() != "application/x-www-form-urlencoded":
                 return self.page(415, "Используйте форму мастера.")
             try:
-                size = int(self.headers.get("Content-Length", "0"))
-                if not 0 < size <= 4096:
+                if not body or len(body) != size:
                     raise ValueError
                 fields = parse_qs(
-                    self.rfile.read(size).decode(),
+                    body.decode(),
                     strict_parsing=True,
                     max_num_fields=5,
                 )

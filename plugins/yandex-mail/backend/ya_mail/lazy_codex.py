@@ -4,15 +4,18 @@ import asyncio
 import json
 import math
 import os
+import secrets
 import shutil
 import signal
 import tempfile
 import time
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from .accounts import Problem
-from .lazy_store import window
+from .lazy_store import window_budget
 
 CLASSIFICATION_TIMEOUT = 90
 
@@ -37,8 +40,19 @@ INSTRUCTIONS = (
     "Return advertisement only when the entire message is purely promotional. For information, "
     "deadlines, account changes, transactions, contracts or personal correspondence return important. "
     "When unsure return uncertain. Give a short factual reason in Russian. Return only JSON "
-    'in the form {"decisions":[{"id":0,"kind":"uncertain","reason":"..."}]}, one entry per supplied id.'
+    'in the form {"decisions":[{"id":12345,"kind":"uncertain","reason":"..."}]}. '
+    "Copy each supplied numeric id exactly once. Do not renumber or reorder ids."
 )
+
+
+@dataclass(frozen=True)
+class Sample:
+    """Bind decisions to this request without exposing account or mailbox identifiers."""
+
+    subject: str
+    text: str
+    mid: str
+    id: int = field(default_factory=lambda: secrets.randbits(48))
 
 
 def prompt(items):
@@ -47,15 +61,16 @@ def prompt(items):
         + "\n"
         + json.dumps(
             [
-                {"id": i, "subject": item.subject, "body": item.text}
-                for i, item in enumerate(items)
+                {"id": item.id, "subject": item.subject, "body": item.text}
+                for item in items
             ],
             ensure_ascii=False,
         )
     )
 
 
-def verdicts(value, count):
+def verdicts(value, expected_ids):
+    count = len(expected_ids)
     fallback = [("review", "Неполный или неоднозначный ответ модели")] * count
     entries = value.get("decisions") if isinstance(value, dict) else None
     if not isinstance(entries, list) or len(entries) != count:
@@ -67,7 +82,7 @@ def verdicts(value, count):
         key = entry["id"]
         if (
             type(key) is not int
-            or not 0 <= key < count
+            or key not in expected_ids
             or key in result
             or not isinstance(entry["reason"], str)
         ):
@@ -77,7 +92,7 @@ def verdicts(value, count):
             "trash" if entry["kind"] == "advertisement" and reason else "review",
             reason or "Модель не указала причину",
         )
-    return [result[i] for i in range(count)]
+    return [result[i] for i in expected_ids]
 
 
 def binary():
@@ -198,7 +213,13 @@ class Proxy:
 
     async def write(self, message):
         if self.ws:
-            await self.ws.send(json.dumps(message))
+            from websockets.exceptions import WebSocketException
+
+            try:
+                await self.ws.send(json.dumps(message))
+            except WebSocketException as exc:
+                self.invalidate()
+                raise Problem("Связь с рабочим Codex прервана.") from exc
         else:
             self.proc.stdin.write(json.dumps(message).encode() + b"\n")
             await self.proc.stdin.drain()
@@ -324,16 +345,18 @@ class Proxy:
             and time.monotonic() - self.sample_at < 15
         )
 
-    async def classify(self, model, item):
+    @asynccontextmanager
+    async def slot(self):
         generation = self.generation
         while self.allowed() and self.generation == generation:
             if self.issued < self.width:
                 self.issued += 1
                 self.in_flight += 1
                 try:
-                    return await classify(model, item, owner=self.window_key[0])
+                    yield
                 finally:
                     self.in_flight -= 1
+                return
             await asyncio.sleep(0.1)
         raise Problem("Классификация приостановлена.")
 
@@ -345,11 +368,7 @@ def capacity(data, weekly, now):
         or data.get("rateLimits")
         or {}
     )
-    if (
-        not owner
-        or quota.get("limitId") not in (None, "codex")
-        or data.get("ordinaryUsageAllowed") is False
-    ):
+    if not owner or quota.get("limitId") not in (None, "codex"):
         return 0
     short = quota.get("primary") or {}
     week = quota.get("secondary") or {}
@@ -361,18 +380,17 @@ def capacity(data, weekly, now):
         return 0
     if not (
         0 <= used <= 100
-        and 0 <= wu < 100
+        and 0 <= wu <= 100
         and 15 < reset - now < 3600
         and wr > now
         and 0 < (short.get("windowDurationMins") or 0) < 1440
         and week.get("windowDurationMins") == 10080
     ):
         return 0
-    initial, week_reset, week_start = window(owner, reset, 100 - used, wr, wu)
-    margin = 100 - used - math.ceil(initial / 10)
-    weekly_left = min(100 - wu, weekly - (wu - week_start))
-    if week_reset != wr or wu < week_start or weekly_left <= 0 or margin <= 1:
+    budget = window_budget(owner, reset, 100 - used, wr, wu, weekly)
+    if budget is None or data.get("ordinaryUsageAllowed") is False:
         return 0
+    margin, weekly_left = budget
     return 1 if margin < 5 or weekly_left < 1 or reset - now < 90 else 3
 
 
