@@ -119,22 +119,26 @@ def test_invalid_settings_never_open_connection(network, bad):
 
 
 def test_no_fallback_smtp_or_cross_provider_replacement(network):
-    _imap, smtp, implicit = network
+    imap, smtp, implicit = network
     with pytest.raises(accounts.Problem, match="SMTP"):
         transport.connect(EMAIL, PASSWORD, "send", settings=SETTINGS)
     assert not implicit.called and not smtp.called
     transport.connect(EMAIL, "a b c", "read")
     assert accounts.current(EMAIL).password == "abc"
+    imap.reset_mock()
     with pytest.raises(accounts.Problem):
         transport.connect(EMAIL, PASSWORD, "read", settings=SETTINGS)
+    assert not imap.called
     assert accounts.current(EMAIL).password == "abc"
     accounts.forget(EMAIL)
     transport.connect(EMAIL, PASSWORD, "read", settings=SETTINGS)
+    imap.reset_mock()
     with pytest.raises(accounts.Problem):
         transport.connect(EMAIL, "abc", "read")
     with pytest.raises(accounts.Problem):
         transport.connect(
             EMAIL, PASSWORD, "read", settings=dict(SETTINGS, host="elsewhere.test")
         )
+    assert not imap.called and not implicit.called and not smtp.called
     transport.connect(EMAIL, "changed!", "read", settings=SETTINGS)
     assert accounts.current(EMAIL).password == "changed!"

@@ -319,6 +319,21 @@ def retry_vault_cleanup(email=None):
         return pending
 
 
+def check_identity(db, account):
+    """Check before any login and again under the profile writer lock."""
+    old = db.execute(
+        "SELECT secret,identity FROM accounts LEFT JOIN imap_profiles USING(email) WHERE email=?",
+        (account.email,),
+    ).fetchone()
+    identity = account.settings.identity() if account.settings else None
+    if old and old["identity"] != identity:
+        raise Problem(
+            "Адрес уже подключён к другому серверу или логину. "
+            "Сначала проверьте настройки. Смена ящика требует отдельного отключения."
+        )
+    return old
+
+
 def save(account, *, local_store=False, ticket=None, claim=None):
     from . import local_vault
 
@@ -343,15 +358,7 @@ def save(account, *, local_store=False, ticket=None, claim=None):
             ).rowcount
         ):
             raise Problem("Срок подключения истёк или код уже использован.")
-        old = db.execute(
-            "SELECT secret,identity FROM accounts LEFT JOIN imap_profiles USING(email) WHERE email=?",
-            (account.email,),
-        ).fetchone()
-        if old and old["identity"] != identity:
-            raise Problem(
-                "Адрес уже подключён к другому серверу или логину. "
-                "Сначала проверьте настройки. Смена ящика требует отдельного отключения."
-            )
+        old = check_identity(db, account)
         retire = old is not None and not old["secret"].startswith("local:")
         if retire:
             db.execute(

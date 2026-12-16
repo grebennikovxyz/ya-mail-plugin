@@ -176,8 +176,10 @@ def main():
             if not 1 <= args.port <= 65535:
                 raise Problem("Укажите порт от 1 до 65535.")
             serve(args.port, imap=args.imap)
+        elif args.terminal and args.imap:
+            wizard.terminal(imap=True)
         elif args.terminal:
-            wizard.terminal(imap=args.imap)
+            wizard.terminal()
         elif args.local:
             try:
                 import tkinter

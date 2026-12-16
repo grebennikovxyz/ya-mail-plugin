@@ -39,7 +39,7 @@
     ]
   },
   "list_accounts": {
-    "description": "List locally connected addresses and their access modes. For a new mailbox call begin_mailbox_connection.",
+    "description": "List connected addresses and modes. Use begin_mailbox_connection for Yandex or begin_imap_connection for a custom server.",
     "fields": []
   },
   "list_sending_addresses": {

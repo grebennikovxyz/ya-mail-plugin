@@ -83,12 +83,13 @@ def check_plugin_updates(
 
 @mcp.tool(annotations=READ)
 def list_accounts() -> dict:
-    """List locally connected addresses and their access modes. For a new mailbox call begin_mailbox_connection."""
+    """List connected addresses and modes. Use begin_mailbox_connection for Yandex or begin_imap_connection for a custom server."""
     from .updates import notice
 
     result = {
         "accounts": profiles(),
         "setup": "begin_mailbox_connection",
+        "imap_setup": "begin_imap_connection",
         "guide": catalog.guide,
     }
     if not result["accounts"]:
@@ -1092,7 +1093,7 @@ def grouped_mailboxes(scopes, filters, feed, limit, include_existing, *, scan=No
                         raise
                     except IMAP4.error:
                         row["error"] = (
-                            "Яндекс отклонил команду для этой папки. Проверьте её доступность."
+                            "Сервер IMAP отклонил команду для этой папки. Проверьте её доступность."
                         )
                 if (
                     scan

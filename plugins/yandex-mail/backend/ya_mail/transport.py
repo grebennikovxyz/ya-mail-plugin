@@ -6,7 +6,16 @@ from contextlib import contextmanager
 from imapclient import IMAPClient
 from imapclient.exceptions import LoginError
 
-from .accounts import MODES, Account, ImapSettings, Problem, address, save
+from .accounts import (
+    MODES,
+    Account,
+    ImapSettings,
+    Problem,
+    address,
+    check_identity,
+    database,
+    save,
+)
 
 
 @contextmanager
@@ -112,6 +121,8 @@ def verify(email, password, mode, *, settings=None):
         if not password.isascii() or not password.isalnum() or len(password) > 128:
             raise Problem("Скопируйте пароль приложения типа «Почта» из Яндекс ID.")
     account = Account(email, mode, password, settings=cfg)
+    with database() as db:
+        check_identity(db, account)
     with mailbox(account) as client:
         client.list_folders()
     if mode == "send":
