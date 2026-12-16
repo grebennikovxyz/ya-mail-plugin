@@ -3,7 +3,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'">
-<title>Подключение Яндекс Почты · Ya-Ma</title><link rel="stylesheet" href="./setup.css?v=2"><script defer src="./setup.js?v=2"></script></head>
+<title>Подключение Яндекс Почты · Ya-Ma</title><link rel="stylesheet" href="./setup.css?v=2"><script defer src="./setup.js?v=3"></script></head>
 <body><main><h1 id="title">Подключить Яндекс Почту</h1><p id="status" role="status">Откройте ссылку из личного чата с Ya-Ma.</p>
 <p id="privacy">Сайт не получает пароль приложения. Ваш браузер шифрует его открытым ключом из ссылки. Открывайте ссылку, которую только что запросили в своём личном чате с Ya-Ma.</p>
 <details id="yandex-note"><summary>Кто может прочитать пароль и как это проверить?</summary>
@@ -31,6 +31,7 @@
 <h2>2. Вход и права доступа</h2>
 </section>
 <label id="password-label" for="password">Пароль приложения</label><input type="password" id="password" aria-describedby="privacy" autocomplete="off" maxlength="160" required>
+<p class="hint" id="app-password-help" hidden><a href="https://id.yandex.ru/security/app-passwords" target="_blank" rel="noopener noreferrer">Создать пароль приложения в Яндекс ID</a>. Выберите «Почта» и вставьте полученный пароль в поле выше.</p>
 <label for="mode">Доступ агента</label><select id="mode"><option value="read">Только чтение</option><option value="organize">Чтение, папки, метки и черновики</option><option value="send">Также разрешить отправку</option></select>
 <fieldset id="outgoing" hidden disabled aria-label="Настройки SMTP">
 <h2>3. Исходящая почта</h2>

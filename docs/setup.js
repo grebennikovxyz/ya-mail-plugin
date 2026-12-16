@@ -31,7 +31,9 @@ function showImap(email, yandexPreset) {
   preset.onchange = () => {
     const locked = preset.checked;
     get("password").value = get("login").value = "";
-    get("password-label").textContent = locked ? "Пароль приложения Яндекса" : "Пароль ящика";
+    get("password-label").textContent = locked ? "Пароль приложения Яндекса" : "Пароль аккаунта";
+    const help = get("app-password-help");
+    if (help) help.hidden = !locked;
     get("incoming").disabled = locked;
     get("mode").onchange();
     for (const prefix of ["", "smtp_"]) {

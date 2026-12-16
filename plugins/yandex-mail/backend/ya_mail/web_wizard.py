@@ -68,7 +68,8 @@ function updateMode() {
 function updatePreset() {
   const locked = preset.checked;
   get("password").value = get("login").value = "";
-  get("password-label").textContent = locked ? "Пароль приложения Яндекса" : "Пароль ящика";
+  get("password-label").textContent = locked ? "Пароль приложения Яндекса" : "Пароль аккаунта";
+  get("app-password-help").hidden = !locked;
   get("incoming").disabled = locked;
   updateMode();
   for (const prefix of ["", "smtp_"]) {
@@ -108,6 +109,7 @@ def imap_form(email):
 </fieldset>
 <h2>2. Вход и права доступа</h2>
 <label for="password" id="password-label">Пароль приложения Яндекса</label><input id="password" name="password" type="password" maxlength="512" required>
+<p class="hint" id="app-password-help"><a href="{wizard.PASSWORDS}" target="_blank" rel="noopener noreferrer">Создать пароль приложения в Яндекс ID</a>. Выберите «Почта» и вставьте полученный пароль в поле выше.</p>
 <label for="mode">Что разрешить агенту</label><select id="mode" name="mode">{OPTIONS}</select>
 <fieldset id="outgoing" disabled hidden aria-label="Настройки SMTP">
 <h2>3. Исходящая почта</h2>

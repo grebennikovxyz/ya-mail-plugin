@@ -57,7 +57,6 @@ def check_preset(page):
     mode = page.locator("#mode")
     expect(mode).to_have_value("read")
     expect(page.locator("#smtp_host")).to_be_hidden()
-    mode.select_option("send")
     fields = {
         "host": "imap.yandex.ru",
         "port": "993",
@@ -68,6 +67,13 @@ def check_preset(page):
         "smtp_security": "tls",
     }
     password = page.locator("#password")
+    password_link = page.get_by_role(
+        "link", name="Создать пароль приложения в Яндекс ID", exact=True
+    )
+    expect(password_link).to_be_visible()
+    expect(password_link).to_have_attribute("href", web_wizard.wizard.PASSWORDS)
+    expect(password_link).to_have_attribute("target", "_blank")
+    expect(password_link).to_have_attribute("rel", re.compile(r"\bnoreferrer\b"))
 
     def locked():
         for name, expected in fields.items():
@@ -76,15 +82,19 @@ def check_preset(page):
             expect(field).to_have_value(expected)
             expect(field).to_be_disabled()
         expect(page.get_by_label("Пароль приложения Яндекса")).to_be_visible()
+        expect(password_link).to_be_visible()
         assert page.evaluate(
             "document.documentElement.scrollWidth <= window.innerWidth"
         )
 
+    mode.select_option("send")
     locked()
     password.fill("fixture")
     preset.uncheck()
     expect(password).to_have_value("")
-    expect(page.get_by_label("Пароль ящика", exact=True)).to_be_visible()
+    expect(page.get_by_label("Пароль аккаунта", exact=True)).to_be_visible()
+    expect(page.locator("#app-password-help")).to_be_hidden()
+    expect(password_link).to_be_hidden()
     for name in fields:
         expect(page.locator("#" + name)).to_be_enabled()
     for name in ("host", "smtp_host"):
@@ -163,7 +173,7 @@ def sealed_setup(pw, engine, device, public=False, imap=False):
                         for name in (
                             "",
                             "/connect/",
-                            "/connect/setup.js?v=2",
+                            "/connect/setup.js?v=3",
                             "/connect/setup.css?v=2",
                         )
                     }
@@ -320,6 +330,10 @@ def main():
                         ).click()
                         expect(page.get_by_role("alert")).to_be_visible()
                         expect(page.locator("#preset")).not_to_be_checked()
+                        expect(page.locator("#app-password-help")).to_be_hidden()
+                        expect(
+                            page.get_by_label("Пароль аккаунта", exact=True)
+                        ).to_be_visible()
                         expect(page.locator("#host")).to_be_enabled()
                         expect(page.locator("#host")).to_have_value("")
                         expect(page.locator("#password")).to_have_value("")

@@ -42,6 +42,8 @@ def test_custom_form_only_accepts_private_fields_after_pairing(monkeypatch):
             assert 'name="preset" value="yandex" checked' in html
             assert 'value="imap.yandex.ru"' in html
             assert 'value="smtp.yandex.ru"' in html
+            assert f'href="{web_wizard.wizard.PASSWORDS}"' in html
+            assert 'id="app-password-help"' in html and "«Почта»" in html
             fields = {
                 "pair": "wrong",
                 "email": "qa@example.org",
