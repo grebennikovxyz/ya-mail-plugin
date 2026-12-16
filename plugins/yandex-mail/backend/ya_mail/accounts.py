@@ -89,11 +89,11 @@ class ImapSettings:
             if not settings.get("smtp_host"):
                 raise Problem("Для отправки укажите сервер SMTP.")
             secure = settings.get("smtp_security", "tls")
-            smtp = dict(
-                smtp_host=_host(settings["smtp_host"]),
-                smtp_port=_port(settings.get("smtp_port", 465), secure),
-                smtp_security=secure,
-            )
+            smtp = {
+                "smtp_host": _host(settings["smtp_host"]),
+                "smtp_port": _port(settings.get("smtp_port", 465), secure),
+                "smtp_security": secure,
+            }
         return cls(
             _host(settings.get("host")),
             _port(settings.get("port", 993), security),
@@ -153,6 +153,8 @@ def database():
         db.executescript("""
             CREATE TABLE IF NOT EXISTS mailbox_pairings(
                 id TEXT PRIMARY KEY, email TEXT NOT NULL, expires INTEGER NOT NULL, private_key BLOB NOT NULL);
+            CREATE TABLE IF NOT EXISTS imap_pairings(
+                ticket TEXT PRIMARY KEY REFERENCES mailbox_pairings(id) ON DELETE CASCADE);
             CREATE TABLE IF NOT EXISTS pairing_claims(
                 ticket TEXT PRIMARY KEY REFERENCES mailbox_pairings(id) ON DELETE CASCADE,
                 owner TEXT NOT NULL, expires INTEGER NOT NULL);
@@ -446,7 +448,7 @@ def forget(email):
     email = address(email).lower()
     with database() as db:
         db.execute("BEGIN IMMEDIATE")
-        db.execute("DELETE FROM mailbox_pairings WHERE email=?", (email,))
+        db.execute("DELETE FROM mailbox_pairings WHERE email=? OR email=''", (email,))
         # Keep the opaque retry handle only. A later reconnect must not inherit
         # the previous installation's email or authorized pairing attempts.
         db.execute("UPDATE retired_vault_keys SET email='' WHERE email=?", (email,))

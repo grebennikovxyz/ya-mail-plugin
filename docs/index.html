@@ -4,19 +4,36 @@
 <meta name="referrer" content="no-referrer">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'">
 <title>Подключение Яндекс Почты · Ya-Ma</title><link rel="stylesheet" href="./setup.css"><script defer src="./setup.js"></script></head>
-<body><main><h1>Подключить Яндекс Почту</h1><p id="status" role="status">Откройте ссылку из личного чата с Ya-Ma.</p>
+<body><main><h1 id="title">Подключить Яндекс Почту</h1><p id="status" role="status">Откройте ссылку из личного чата с Ya-Ma.</p>
 <p id="privacy">Сайт не получает пароль приложения. Ваш браузер шифрует его открытым ключом из ссылки. Открывайте ссылку, которую только что запросили в своём личном чате с Ya-Ma.</p>
-<details><summary>Кто может прочитать пароль и как это проверить?</summary>
+<details id="yandex-note"><summary>Кто может прочитать пароль и как это проверить?</summary>
 <p>В тот же чат вы возвращаете зашифрованный код <code>YM1</code>. Закрытый ключ для него создаёт ваша установка Ya-Ma. Она расшифровывает код, проверяет пароль у Яндекса по защищённому соединению и сохраняет его в выбранном вами хранилище. Если OpenClaw работает на сервере, это хранилище находится на сервере OpenClaw.</p>
 <p>Код подключения действует 10 минут с момента запроса и принимается один раз. Сам пароль приложения можно отозвать в Яндекс ID.</p>
 <p>Откройте вкладку «Сеть» в инструментах браузера, введите вымышленное значение из латинских букв и нажмите «Получить код для чата». При шифровании сетевого запроса не будет. <a href="https://github.com/grebennikovxyz/ya-mail-plugin/blob/main/docs/setup.js" target="_blank" rel="noreferrer">Исходный код формы</a> · <a href="https://github.com/grebennikovxyz/ya-mail-plugin/blob/main/plugins/yandex-mail/backend/ya_mail/pairing.py" target="_blank" rel="noreferrer">Расшифровка на вашей стороне</a></p>
 </details>
-<section id="wizard" hidden><ol>
+<section id="wizard" hidden><ol id="yandex">
 <li>Откройте <a href="https://mail.yandex.ru/#setup/client" target="_blank" rel="noreferrer">«Почтовые программы»</a> в указанном выше ящике. Включите «С сервера imap.yandex.ru по протоколу IMAP» и «Пароли приложений и OAuth-токены». Сохраните изменения.</li>
 <li>В <a href="https://id.yandex.ru/security/app-passwords" target="_blank" rel="noreferrer">Яндекс ID этого же аккаунта</a> создайте пароль приложения типа «Почта» или используйте ранее созданный действующий пароль этого типа.</li>
 </ol>
-<label for="password">Пароль приложения</label><input type="password" id="password" aria-describedby="privacy" autocomplete="off" maxlength="160">
+<section id="custom" hidden>
+<h2>1. Входящая почта</h2>
+<p>Сверьте сервер и порт с инструкцией вашего провайдера. Не копируйте их из чужого письма.</p>
+<label for="email">Полный адрес ящика</label><input id="email" type="email" maxlength="254" required autocomplete="off">
+<label for="host">Сервер IMAP</label><input id="host" placeholder="imap.example.org" required maxlength="253" autocapitalize="none" spellcheck="false">
+<div class="ports"><div><label for="security">Защита IMAP</label><select id="security"><option value="tls">TLS</option><option value="starttls">STARTTLS</option></select></div>
+<div><label for="port">Порт IMAP</label><input type="number" min="1" max="65535" value="993" required id="port"></div></div>
+<h2>2. Вход и права</h2>
+<label for="login">Логин, если отличается от адреса</label><input id="login" maxlength="254" autocomplete="off" autocapitalize="none" spellcheck="false">
+</section>
+<label id="password-label" for="password">Пароль приложения</label><input type="password" id="password" aria-describedby="privacy" autocomplete="off" maxlength="160" required>
 <label for="mode">Доступ агента</label><select id="mode"><option value="read">Только чтение</option><option value="organize">Чтение, папки, метки и черновики</option><option value="send">Также разрешить отправку</option></select>
+<section id="outgoing" hidden>
+<h2>3. Исходящая почта</h2>
+<p>Ящик использует те же логин и пароль для входа по SMTP. Укажите только доверенный сервер отправки.</p>
+<label for="smtp_host">Сервер SMTP</label><input id="smtp_host" placeholder="smtp.example.org" required maxlength="253" autocapitalize="none" spellcheck="false">
+<div class="ports"><div><label for="smtp_security">Защита SMTP</label><select id="smtp_security"><option value="tls">TLS</option><option value="starttls">STARTTLS</option></select></div>
+<div><label for="smtp_port">Порт SMTP</label><input type="number" min="1" max="65535" value="465" required id="smtp_port"></div></div>
+</section>
 <label id="storage" hidden><input type="checkbox" id="local"> Разрешить хранение на моём Linux-сервере с локальным ключом вместо системного хранилища паролей. Ключ доступен пользователю службы и администратору.</label>
 <p>Браузер зашифрует пароль для вашей установки Ya-Ma. В личный чат отправьте только полученный код.</p>
 <button type="button" id="encrypt">Получить код для чата</button></section>

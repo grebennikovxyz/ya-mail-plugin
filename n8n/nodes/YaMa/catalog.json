@@ -159,8 +159,23 @@
       }
     ]
   },
+  "begin_imap_connection": {
+    "description": "«Подключи IMAP» opens the private wizard for a custom IMAP server and optional SMTP. Address is optional. Never request passwords or server settings in chat. Set same_device only for a browser on the agent host.",
+    "fields": [
+      {
+        "name": "account",
+        "type": "string",
+        "default": ""
+      },
+      {
+        "name": "same_device",
+        "type": "boolean",
+        "default": false
+      }
+    ]
+  },
   "finish_mailbox_connection": {
-    "description": "Redeem the encrypted YM1 code from the owner's browser once. Accept only the sealed code.",
+    "description": "Redeem the owner's sealed YM1 (Yandex) or YM2 (custom IMAP) code once. Never accept plaintext credentials.",
     "fields": [
       {
         "name": "envelope",

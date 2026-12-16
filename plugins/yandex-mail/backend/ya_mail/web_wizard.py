@@ -11,7 +11,7 @@ from urllib.parse import parse_qs, urlsplit
 from keyring.errors import KeyringError
 
 from . import wizard
-from .accounts import MODES, Problem
+from .accounts import MODES, ImapSettings, Problem
 from .transport import connect
 
 STYLE = """
@@ -49,8 +49,38 @@ FORM = (
 )
 
 
-def handler(pairing_code, *, public_origin=None, path="/", email="", deadline=None):
-    form = FORM.replace('action="/"', f'action="{escape(path, quote=True)}"')
+def imap_form(email):
+    fixed = f'value="{escape(email, quote=True)}" readonly' if email else ""
+    return f"""
+<p>Сверьте серверы с настройками вашего почтового провайдера. Пароль вводите только здесь.</p>
+<form method="post" action="/" autocomplete="off">
+<label for="pair">Код мастера из вашего терминала</label><input id="pair" name="pair" required>
+<h2>1. Входящая почта</h2>
+<label for="email">Полный адрес ящика</label><input id="email" name="email" type="email" {fixed} required>
+<label for="host">Сервер IMAP</label><input id="host" name="host" placeholder="imap.example.org" required>
+<label for="security">Защита IMAP</label><select id="security" name="security">
+<option value="tls">TLS (обычно 993)</option><option value="starttls">STARTTLS (обычно 143)</option></select>
+<label for="port">Порт IMAP</label><input id="port" name="port" type="number" min="1" max="65535" value="993" required>
+<label for="login">Логин, если отличается от адреса</label><input id="login" name="login">
+<label for="password">Пароль ящика</label><input id="password" name="password" type="password" maxlength="512" required>
+<h2>2. Права доступа</h2>
+<label for="mode">Что разрешить агенту</label><select id="mode" name="mode">{OPTIONS}</select>
+<details><summary>SMTP для режима отправки</summary>
+<p>Заполните только при разрешении отправки. Для SMTP используются те же логин и пароль.</p>
+<label for="smtp_host">Сервер SMTP</label><input id="smtp_host" name="smtp_host" placeholder="smtp.example.org">
+<label for="smtp_security">Защита SMTP</label><select id="smtp_security" name="smtp_security">
+<option value="tls">TLS (обычно 465)</option><option value="starttls">STARTTLS (обычно 587)</option></select>
+<label for="smtp_port">Порт SMTP</label><input id="smtp_port" name="smtp_port" type="number" min="1" max="65535" value="465">
+</details>
+<button>Проверить и подключить</button></form>"""
+
+
+def handler(
+    pairing_code, *, public_origin=None, path="/", email="", deadline=None, imap=False
+):
+    template = imap_form(email) if imap else FORM
+    heading = "Подключить IMAP" if imap else "Подключение Яндекс Почты"
+    form = template.replace('action="/"', f'action="{escape(path, quote=True)}"')
     if deadline is not None:
         form = form.replace("из вашего терминала", "из вашего личного чата")
 
@@ -76,7 +106,7 @@ def handler(pairing_code, *, public_origin=None, path="/", email="", deadline=No
                 f'<!doctype html><html lang="ru"><meta charset="utf-8">'
                 f'<meta name="viewport" content="width=device-width,initial-scale=1">'
                 f"<title>Подключение Ya-Ma</title><style>{STYLE}</style>"
-                f"<main><h1>Подключение Яндекс Почты</h1>{body}</main></html>"
+                f"<main><h1>{heading}</h1>{body}</main></html>"
             ).encode()
             self.send_response(status)
             self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -109,7 +139,9 @@ def handler(pairing_code, *, public_origin=None, path="/", email="", deadline=No
                 size = int(self.headers.get("Content-Length", "0"))
             except ValueError:
                 size = 0
-            body = self.rfile.read(size) if 0 < size <= 4096 else b""
+            body = (
+                self.rfile.read(size) if 0 < size <= (16384 if imap else 4096) else b""
+            )
             if not self.allowed() or self.headers.get("Origin") != self.origin:
                 return self.page(403, "Откройте страницу по адресу из терминала.")
             if getattr(self.server, "connected", False) or (
@@ -126,14 +158,17 @@ def handler(pairing_code, *, public_origin=None, path="/", email="", deadline=No
                 fields = parse_qs(
                     body.decode(),
                     strict_parsing=True,
-                    max_num_fields=5,
+                    max_num_fields=12 if imap else 5,
+                    keep_blank_values=imap,
+                    errors="strict",
                 )
                 local = fields.pop("local", None)
                 if local is not None and (sys.platform != "linux" or local != ["yes"]):
                     raise ValueError
-                if set(fields) != {"pair", "email", "password", "mode"} or any(
-                    len(v) != 1 for v in fields.values()
-                ):
+                expected = {"pair", "email", "password", "mode"}
+                if imap:
+                    expected.update(ImapSettings.__annotations__)
+                if set(fields) != expected or any(len(v) != 1 for v in fields.values()):
                     raise ValueError
             except (ValueError, UnicodeError):
                 return self.page(400, "<p>Заполните все поля.</p>" + form)
@@ -149,11 +184,16 @@ def handler(pairing_code, *, public_origin=None, path="/", email="", deadline=No
             if deadline is not None and time.monotonic() >= deadline:
                 return self.page(410, "Срок подключения истёк.")
             try:
+                options = {"local_store": True} if local else {}
+                if imap:
+                    options["settings"] = {
+                        k: fields[k][0] for k in ImapSettings.__annotations__
+                    }
                 connect(
                     fields["email"][0],
                     fields["password"][0],
                     fields["mode"][0],
-                    **({"local_store": True} if local else {}),
+                    **options,
                 )
             except Problem as exc:
                 return self.page(400, f"<p role='alert'>{escape(str(exc))}</p>" + form)
@@ -171,10 +211,10 @@ def handler(pairing_code, *, public_origin=None, path="/", email="", deadline=No
     return Setup
 
 
-def serve(port):
+def serve(port, *, imap=False):
     pairing_code = secrets.token_urlsafe(18)
     try:
-        server = HTTPServer(("127.0.0.1", port), handler(pairing_code))
+        server = HTTPServer(("127.0.0.1", port), handler(pairing_code, imap=imap))
     except OSError:
         raise Problem("Порт мастера занят. Выберите другой через --port.") from None
     with server:

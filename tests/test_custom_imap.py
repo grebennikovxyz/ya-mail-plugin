@@ -9,12 +9,18 @@ from ya_mail import accounts, transport
 
 EMAIL = "office@example.org"
 PASSWORD = ' a b"c%!# '
-SETTINGS = dict(host="imap.example.org", port=1993, security="tls", login="mailuser")
+SETTINGS = {
+    "host": "imap.example.org",
+    "port": 1993,
+    "security": "tls",
+    "login": "mailuser",
+}
 
 
 @pytest.fixture
 def network(monkeypatch):
-    monkeypatch.setattr(accounts, "vault", lambda vault=Vault(): vault)
+    vault = Vault()
+    monkeypatch.setattr(accounts, "vault", lambda: vault)
     imap, smtp, implicit = MagicMock(), MagicMock(), MagicMock()
     monkeypatch.setattr(transport, "IMAPClient", imap)
     monkeypatch.setattr(transport.smtplib, "SMTP", smtp)
@@ -44,9 +50,8 @@ def test_private_profile_reopens_on_selected_server_only(network):
     assert accounts.profiles()[0]["provider"] == "imap"
     with pytest.raises(accounts.Problem):
         accounts.current(EMAIL, "send")
-    with pytest.raises(accounts.Problem):
-        with transport.outgoing(a):
-            pass
+    with pytest.raises(accounts.Problem), transport.outgoing(a):
+        pass
     assert not implicit.called and not smtp.called
     with accounts.database() as db:
         assert "mailuser" not in "\n".join(db.iterdump())
@@ -77,7 +82,7 @@ def test_starttls_before_login_and_reuse_for_delivery(network):
 
 
 def test_no_downgrade_or_partial_save(network):
-    imap, smtp, implicit = network
+    imap, _smtp, _implicit = network
     conn = imap.return_value.__enter__.return_value
     conn.starttls.side_effect = ssl.SSLError("private")
     with pytest.raises(accounts.Problem) as failed:
@@ -114,7 +119,7 @@ def test_invalid_settings_never_open_connection(network, bad):
 
 
 def test_no_fallback_smtp_or_cross_provider_replacement(network):
-    imap, smtp, implicit = network
+    _imap, smtp, implicit = network
     with pytest.raises(accounts.Problem, match="SMTP"):
         transport.connect(EMAIL, PASSWORD, "send", settings=SETTINGS)
     assert not implicit.called and not smtp.called

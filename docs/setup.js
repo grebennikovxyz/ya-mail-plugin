@@ -7,29 +7,75 @@ function decode(text) {
 function encode(bytes) {
   return btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
+function showImap(email) {
+  document.title = get("title").textContent = "Подключить IMAP";
+  get("privacy").textContent = "Браузер шифрует данные для вашей установки Ya-Ma. Сайт не получает пароль. Агент проверит вход на указанных вами серверах по защищённому соединению и сохранит пароль на устройстве, где он работает.";
+  get("yandex-note").hidden = get("yandex").hidden = true;
+  get("custom").hidden = false;
+  get("email").value = email;
+  get("email").readOnly = Boolean(email);
+  get("password-label").textContent = "Пароль ящика";
+  get("password").maxLength = 512;
+  get("mode").onchange = () => { get("outgoing").hidden = get("mode").value !== "send"; };
+  get("mode").onchange();
+  for (const [prefix, tls, starttls] of [["", 993, 143], ["smtp_", 465, 587]]) {
+    const security = get(prefix + "security");
+    security.onchange = () => { get(prefix + "port").value = security.value === "tls" ? tls : starttls; };
+  }
+}
+
+async function sealImap(id, publicKey, credentials) {
+  const settings = {};
+  const fields = ["host", "port", "security", "login"];
+  if (credentials[0] === "send") fields.push("smtp_host", "smtp_port", "smtp_security");
+  for (const name of fields) settings[name] = get(name).value;
+  const payload = utf8.encode(JSON.stringify([...credentials, get("email").value, settings]));
+  const label = utf8.encode("Ya-Ma/2:" + id);
+  const key = await crypto.subtle.generateKey({name:"AES-GCM", length:256}, true, ["encrypt"]);
+  const raw = await crypto.subtle.exportKey("raw", key);
+  const wrapped = await crypto.subtle.encrypt({name:"RSA-OAEP", label}, publicKey, raw);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const encrypted = await crypto.subtle.encrypt({name:"AES-GCM", iv, additionalData:label}, key, payload);
+  const body = new Uint8Array(iv.length + encrypted.byteLength);
+  body.set(iv);
+  body.set(new Uint8Array(encrypted), iv.length);
+  if (body.length > 6144) throw Error();
+  return "YM2." + id + "." + encode(wrapped) + "." + encode(body);
+}
+
 async function start() {
   const fragment = location.hash.slice(1);
   if (!fragment) return;
   history.replaceState(null, "", location.pathname);
   if (fragment.length > 4096) throw Error();
-  const {id,email,key,linux} = JSON.parse(new TextDecoder().decode(decode(fragment)));
+  const imap = fragment.startsWith("imap.");
+  const {id,email,key,linux} = JSON.parse(new TextDecoder().decode(decode(imap ? fragment.slice(5) : fragment)));
   if (!/^[a-f0-9]{32}$/.test(id) || typeof email !== "string" || email.length > 254) throw Error();
   const publicKey = await crypto.subtle.importKey("spki", decode(key), {name:"RSA-OAEP",hash:"SHA-256"}, false, ["encrypt"]);
   if (publicKey.algorithm.modulusLength !== 3072) throw Error();
-  get("status").textContent = "Вы подключаете " + email;
+  if (imap) showImap(email);
+  get("status").textContent = email ? "Вы подключаете " + email : "Введите данные своего почтового сервера.";
   get("wizard").hidden = false;
   get("storage").hidden = linux !== true;
   get("encrypt").onclick = async () => {
-    const password = get("password").value.trim().replace(/ /g, "");
-    if (!/^[A-Za-z0-9]{1,128}$/.test(password)) {
+    const value = get("password").value;
+    const password = imap ? value : value.trim().replace(/ /g, "");
+    if (imap && [...get("wizard").querySelectorAll("input")].some(
+      field => !field.closest("[hidden]") && !field.reportValidity()
+    )) return;
+    if (!imap && !/^[A-Za-z0-9]{1,128}$/.test(password)) {
       get("status").textContent = "Вставьте пароль приложения типа «Почта» для " + email;
       return;
     }
     try {
-      const payload = JSON.stringify([get("mode").value, password, linux === true && get("local").checked]);
-      const sealed = await crypto.subtle.encrypt({name:"RSA-OAEP",label:utf8.encode("Ya-Ma/1:" + id + ":" + email)},publicKey,utf8.encode(payload));
+      const credentials = [get("mode").value, password, linux === true && get("local").checked];
+      if (imap) {
+        get("code").value = await sealImap(id, publicKey, credentials);
+      } else {
+        const sealed = await crypto.subtle.encrypt({name:"RSA-OAEP",label:utf8.encode("Ya-Ma/1:" + id + ":" + email)},publicKey,utf8.encode(JSON.stringify(credentials)));
+        get("code").value = "YM1." + id + "." + encode(sealed);
+      }
       get("password").value = "";
-      get("code").value = "YM1." + id + "." + encode(sealed);
       get("wizard").hidden = true;
       get("result").hidden = false;
       get("status").textContent = "Верните код в тот же личный чат в течение 10 минут с момента запроса.";

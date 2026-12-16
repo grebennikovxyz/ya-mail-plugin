@@ -26,6 +26,7 @@ async def check(root, entry, env):
         names = {tool.name for tool in (await session.list_tools()).tools}
         assert {
             "begin_mailbox_connection",
+            "begin_imap_connection",
             "finish_mailbox_connection",
             "list_accounts",
             "collector_setup",

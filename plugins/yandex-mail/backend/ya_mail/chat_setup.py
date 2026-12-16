@@ -57,7 +57,7 @@ def configure(value):
         tmp.unlink(missing_ok=True)
 
 
-def begin(account, same_device):
+def begin(account, same_device, *, imap=False):
     account = address(account).lower() if account else ""
     config = accounts.DATA / "setup-origin"
     public = (
@@ -66,11 +66,11 @@ def begin(account, same_device):
     if not public and not same_device:
         from .pairing import challenge
 
-        if not account:
+        if not account and not imap:
             raise Problem(
                 "Уточните полный адрес ящика для индивидуальной ссылки подключения."
             )
-        return challenge(account)
+        return challenge(account, imap=imap)
     code = secrets.token_urlsafe(20)
     process = subprocess.Popen(
         [sys.executable, "-I", "-m", "ya_mail.chat_setup"],
@@ -87,7 +87,7 @@ def begin(account, same_device):
         try:
             with process.stdin:
                 process.stdin.write(
-                    json.dumps([code, account, public]).encode() + b"\n"
+                    json.dumps([code, account, public, imap]).encode() + b"\n"
                 )
             ready = pool.submit(process.stdout.readline).result(timeout=12)
             if ready.rstrip(b"\r\n") != b"ready":
@@ -111,12 +111,17 @@ def begin(account, same_device):
 
 
 def worker():
-    code, account, public = json.loads(sys.stdin.buffer.readline(2048))
+    code, account, public, imap = json.loads(sys.stdin.buffer.readline(2048))
     end = time.monotonic() + TTL
     with HTTPServer(
         ("127.0.0.1", PORT),
         handler(
-            code, public_origin=public or None, path=PATH, email=account, deadline=end
+            code,
+            public_origin=public or None,
+            path=PATH,
+            email=account,
+            deadline=end,
+            imap=imap,
         ),
     ) as server:
         server.connected = False

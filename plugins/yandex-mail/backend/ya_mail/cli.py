@@ -26,6 +26,9 @@ def main():
             "--" + flag, dest="update_mode", action="store_const", const=flag
         )
     setup = actions.add_parser("connect", help="Мастер подключения")
+    setup.add_argument(
+        "--imap", action="store_true", help="Свой сервер IMAP и обычный пароль ящика"
+    )
     interface = setup.add_mutually_exclusive_group()
     interface.add_argument("--web", action="store_true", help="Мастер в браузере")
     setup.add_argument("--port", type=int, default=8776)
@@ -152,19 +155,29 @@ def main():
                     )
                 )
         elif args.action == "disconnect":
+            custom = any(
+                item["email"] == args.account.strip().lower()
+                and item.get("provider") == "imap"
+                for item in profiles()
+            )
             forget(args.account)
+            if custom:
+                print(
+                    "Локальный доступ отключён. Пароль на почтовом сервере не менялся."
+                )
+                return
             print(
                 "Локальный доступ отключён. Для отзыва пароля удалите его на",
                 wizard.PASSWORDS,
             )
-        elif args.web:
+        elif args.web or (args.imap and not args.terminal):
             from .web_wizard import serve
 
             if not 1 <= args.port <= 65535:
                 raise Problem("Укажите порт от 1 до 65535.")
-            serve(args.port)
+            serve(args.port, imap=args.imap)
         elif args.terminal:
-            wizard.terminal()
+            wizard.terminal(imap=args.imap)
         elif args.local:
             try:
                 import tkinter

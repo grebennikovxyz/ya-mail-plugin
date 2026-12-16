@@ -7,3 +7,8 @@ input:not([type=checkbox]), select, textarea, button { box-sizing: border-box; w
 button { background: #53364f; color: white; border: 0; margin: .5rem 0; cursor: pointer }
 textarea { overflow-wrap: anywhere; font-family: monospace }
 footer { margin-top: 2rem; font-size: .9rem }
+.ports { display: grid; grid-template-columns: 3fr 2fr; gap: .8rem }
+.ports > div { min-width: 0 }
+input:not([type=checkbox]), select { min-width: 0 }
+h2 { font-size: 1.2rem; margin: 1.4rem 0 .5rem }
+#status { overflow-wrap: anywhere }

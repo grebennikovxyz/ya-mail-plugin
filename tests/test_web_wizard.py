@@ -7,6 +7,65 @@ from urllib.parse import urlencode
 from ya_mail import web_wizard
 
 
+def test_custom_form_only_accepts_private_fields_after_pairing(monkeypatch):
+    writes = []
+    monkeypatch.setattr(
+        web_wizard, "connect", lambda *args, **kw: writes.append((args, kw))
+    )
+    with HTTPServer(
+        ("127.0.0.1", 0), web_wizard.handler("secret", imap=True)
+    ) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+
+            def request(data=None):
+                with_conn = http.client.HTTPConnection(
+                    "127.0.0.1", server.server_port, timeout=4
+                )
+                with_conn.request(
+                    "POST" if data else "GET",
+                    "/",
+                    urlencode(data, doseq=True) if data else None,
+                    {
+                        "Origin": f"http://127.0.0.1:{server.server_port}",
+                        "Content-Type": "application/x-www-form-urlencoded",
+                    },
+                )
+                response = with_conn.getresponse()
+                html = response.read().decode()
+                with_conn.close()
+                return response.status, html
+
+            status, html = request()
+            assert status == 200 and "Подключить IMAP" in html
+            assert "Яндекс ID" not in html and "пароль приложения" not in html.lower()
+            fields = {
+                "pair": "wrong",
+                "email": "qa@example.org",
+                "password": " a! ",
+                "mode": "read",
+                "host": "mx.example.org",
+                "login": "",
+                "port": "993",
+                "security": "tls",
+                "smtp_host": "",
+                "smtp_port": "465",
+                "smtp_security": "tls",
+            }
+            assert request(fields)[0] == 403 and not writes
+            fields["pair"] = "secret"
+            assert request({**fields, "host": ["mx", "other"]})[0] == 400
+            assert not writes
+            assert request(fields)[0] == 200
+            assert writes[0][0] == ("qa@example.org", " a! ", "read")
+            assert writes[0][1]["settings"]["host"] == "mx.example.org"
+            assert request(fields)[0] == 410
+        finally:
+            server.shutdown()
+            thread.join()
+
+
 def test_denied_form_drains_bounded_body_before_reply():
     setup = web_wizard.handler("fixture")
     request = object.__new__(setup)

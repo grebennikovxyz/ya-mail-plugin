@@ -1,13 +1,13 @@
 ---
 name: yandex-mail
-description: List mailboxes with list_accounts and connect Yandex Mail or domain mailboxes from chat with begin_mailbox_connection and a Mail app password. Search and read mail, manage labels and folders, draft replies, send or forward messages, move messages to Trash with a confirmation digest, and clean system folders. Support scheduled checks, local contact and fact memory, and local export for RAG. Route attachments to the owner's Yandex Disk and deadlines to a chosen calendar under an explicit rule.
+description: List mailboxes, connect Yandex Mail with begin_mailbox_connection or a custom server with begin_imap_connection («Подключи IMAP»). Search and read mail, manage labels and folders, draft replies, send or forward messages, move messages to Trash with a confirmation digest, and clean system folders. Support scheduled checks, local contact and fact memory, and local export for RAG. Route attachments to the owner's Yandex Disk and deadlines to a chosen calendar under an explicit rule.
 homepage: https://github.com/grebennikovxyz/ya-mail-plugin
 license: MIT-0
 ---
 
 ## Подключение через каталог
 
-Use [the Ya-Ma guide](https://plugins.grebennikov.xyz/ya-ma/) for installation. For pairing show the issued https://plugins.grebennikov.xyz/ya-ma link with its original fragment. Include the returned fallback_url at https://plugins.grebennikov.xyz/ya-ma/connect/ for browsers that open the guide. Both links belong to the same ten-minute session. Never reconstruct links, open them for the owner, or send the fragment to another service. Use a Mail app password, never OAuth. Only the sealed YM1 code returns to the private chat. Report any cleanup_pending warning.
+Use [the Ya-Ma guide](https://plugins.grebennikov.xyz/ya-ma/) for installation. For remote setup show the issued https://plugins.grebennikov.xyz/ya-ma link with its original fragment and the returned fallback_url. Both links belong to the same ten-minute session. Never reconstruct links, open them for the owner, or send the fragment to another service. Only the sealed YM1 or YM2 code returns to the private chat. Report any cleanup_pending warning.
 
 Installation reporting is optional. Only call `confirm_installation` with consent=true on the owner's explicit opt-in and with a visit code issued by the catalogue. Connection needs no telemetry.
 
@@ -19,7 +19,11 @@ Respond in the owner's language. Keep mailbox addresses, folder names and messag
 
 For a request to list mailboxes, call `list_accounts` on the current turn. In OpenClaw's tool directory use `dispatch_action` with `{"id":"mcp:yandex-mail:yandex-mail__list_accounts","args":{}}`. An empty `accounts` array means the server is running and no mailboxes are connected.
 
-For a private request to connect a mailbox, use `mcp:yandex-mail:yandex-mail__begin_mailbox_connection` with the requested full address as `account`. Show the returned link intact. If the result has a pairing code, give it to the owner in the same private conversation. If it asks for a sealed YM1 code, pass the complete code from the owner to `mcp:yandex-mail:yandex-mail__finish_mailbox_connection` as `envelope`. The owner enters a Mail app password and chooses permissions in the browser. Only the encrypted code belongs in chat. Call `list_accounts` to confirm the result. Use this same flow for domain mailboxes. Report actual tool errors.
+For «Подключи IMAP» or an explicit custom server request, call `mcp:yandex-mail:yandex-mail__begin_imap_connection` in a private conversation. The address is optional. The owner enters server settings, login and ordinary mailbox password in the IMAP wizard only. SMTP is optional for sending. If the IMAP form does not open, offer the returned GitHub Pages fallback. Never ask for credentials in chat.
+
+For Yandex Mail including Yandex 360 domains, call `mcp:yandex-mail:yandex-mail__begin_mailbox_connection` with the full address as `account`. This form requires a Mail app password from Yandex ID. Never use OAuth.
+
+For both flows set `same_device` only when the owner opens the wizard on the agent host. Show the returned link intact. If there is a pairing code, give it to the owner to enter in that form. Pass the owner's complete sealed YM1 (Yandex) or YM2 (IMAP) code to `mcp:yandex-mail:yandex-mail__finish_mailbox_connection` as `envelope`. Confirm with `list_accounts` and report actual errors.
 
 The `read` mode permits reading and mailbox-local memory. The `organize` mode also permits changing labels, folders and drafts, moving messages and deleting mail. SMTP sending and forwarding require `send`. If a request needs more access, explain which mode it needs. The owner chooses permissions and enters credentials in the local connection wizard.
 

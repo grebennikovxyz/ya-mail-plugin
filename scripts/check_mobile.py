@@ -24,8 +24,13 @@ def check_public(docs):
     try:
         connection.request("GET", "/ya-ma")
         response = connection.getresponse()
-        assert (response.status, response.getheader("Location")) == (307, "/ya-ma/connect/"), (
-            "Check the exact /ya-ma nginx route before releasing", response.status, response.getheader("Location")
+        assert (response.status, response.getheader("Location")) == (
+            307,
+            "/ya-ma/connect/",
+        ), (
+            "Check the exact /ya-ma nginx route before releasing",
+            response.status,
+            response.getheader("Location"),
         )
     finally:
         connection.close()
@@ -44,7 +49,7 @@ def check_public(docs):
             ).read_bytes().replace(b"\r\n", b"\n"), name
 
 
-def sealed_setup(pw, engine, device, public=False):
+def sealed_setup(pw, engine, device, public=False, imap=False):
     from functools import partial
     from http.server import SimpleHTTPRequestHandler
     from pathlib import Path
@@ -67,9 +72,7 @@ def sealed_setup(pw, engine, device, public=False):
     docs = Path(__file__).resolve().parents[1] / "docs"
     with (
         TemporaryDirectory() as tmp,
-        HTTPServer(
-            ("127.0.0.1", 0), partial(Entry, directory=str(docs))
-        ) as static,
+        HTTPServer(("127.0.0.1", 0), partial(Entry, directory=str(docs))) as static,
     ):
         thread = Thread(target=static.serve_forever, daemon=True)
         thread.start()
@@ -79,17 +82,22 @@ def sealed_setup(pw, engine, device, public=False):
                 patch.object(
                     pairing,
                     "verify",
-                    side_effect=lambda email, password, mode: accounts.Account(
+                    side_effect=lambda email, password, mode, **kw: accounts.Account(
                         email, mode, password
                     ),
                 ) as verify,
                 patch.object(accounts, "vault"),
             ):
-                session = server.begin_mailbox_connection("qa@example.org")
+                session = (
+                    server.begin_imap_connection()
+                    if imap
+                    else server.begin_mailbox_connection("qa@example.org")
+                )
                 url = session["url"]
                 fragment = urlsplit(url).fragment
                 assert url == pairing.FORM + "#" + fragment
-                assert session["fallback_url"] == pairing.DIRECT_FORM + "#" + fragment
+                fallback = pairing.IMAP_FALLBACK if imap else pairing.DIRECT_FORM
+                assert session["fallback_url"] == fallback + "#" + fragment
                 browser = engine.launch()
                 try:
                     page = browser.new_page(**pw.devices[device])
@@ -100,12 +108,66 @@ def sealed_setup(pw, engine, device, public=False):
                     )
                     allowed = {
                         target.split("#")[0] + name
-                        for name in ("", "/connect/", "/connect/setup.js", "/connect/setup.css")
+                        for name in (
+                            "",
+                            "/connect/",
+                            "/connect/setup.js",
+                            "/connect/setup.css",
+                        )
                     }
                     resources = []
                     page.on("request", lambda r: resources.append(r.url.split("#")[0]))
                     page.goto(target)
                     assert set(resources) == allowed
+                    if imap:
+                        expect(
+                            page.get_by_role("heading", name="Подключить IMAP")
+                        ).to_be_visible(timeout=3500)
+                        assert "Яндекс ID" not in page.locator("body").inner_text()
+                        assert page.evaluate(
+                            "document.documentElement.scrollWidth <= window.innerWidth"
+                        )
+                        page.on(
+                            "request", lambda r: resources.append(r.url.split("#")[0])
+                        )
+                        before = len(resources)
+                        page.locator("#email").fill("qa@example.org")
+                        page.locator("#host").fill("imap.example.org")
+                        page.locator("#login").fill("operator")
+                        page.locator("#security").select_option("starttls")
+                        expect(page.locator("#port")).to_have_value("143")
+                        expect(page.locator("#smtp_host")).to_be_hidden()
+                        page.locator("#mode").select_option("send")
+                        page.locator("#smtp_host").fill("smtp.example.org")
+                        password = " test! " * 45
+                        page.locator("#password").fill(password)
+                        page.locator("#encrypt").click()
+                        expect(page.locator("#code")).to_have_value(
+                            re.compile(r"^YM2\.")
+                        )
+                        code = page.locator("#code").input_value()
+                        assert (
+                            "test!" not in code
+                            and not page.locator("#password").input_value()
+                        )
+                        assert len(resources) == before
+                        assert server.finish_mailbox_connection(code)["connected"]
+                        assert verify.call_args.args == (
+                            "qa@example.org",
+                            password,
+                            "send",
+                        )
+                        settings = verify.call_args.kwargs["settings"]
+                        assert (
+                            settings["host"] == "imap.example.org"
+                            and settings["login"] == "operator"
+                        )
+                        assert (
+                            settings["smtp_host"] == "smtp.example.org"
+                            and settings["security"] == "starttls"
+                        )
+                        print(f"{device}: private IMAP form OK")
+                        return
                     expect(
                         page.get_by_text("Вы подключаете qa@example.org")
                     ).to_be_visible()
@@ -160,8 +222,10 @@ def main():
                 ):
                     server.connected = False
                     sealed_setup(pw, engine, device)
+                    sealed_setup(pw, engine, device, imap=True)
                     if public:
                         sealed_setup(pw, engine, device, public=True)
+                        sealed_setup(pw, engine, device, public=True, imap=True)
                     browser = engine.launch()
                     try:
                         page = browser.new_page(**pw.devices[device], locale="ru-RU")

@@ -117,6 +117,7 @@ def test_manifest_stdio_handshake(tmp_path):
             tools = (await session.list_tools()).tools
             by_name = {t.name: t for t in tools}
             assert {
+                "begin_imap_connection",
                 "read_message",
                 "modify_messages",
                 "send_draft",
