@@ -42,6 +42,19 @@ def test_personal_link_uses_ya_ma_form_with_fragment_only():
     assert json.loads(decode(fragment))["email"] == "qa@example.org"
 
 
+@pytest.mark.parametrize("imap", [True, False])
+def test_same_device_keeps_hosted_wizard(monkeypatch, imap):
+    def forbid_worker(*args, **kwargs):
+        pytest.fail("An agent on the same machine must not spawn a server")
+
+    monkeypatch.setattr(chat_setup.subprocess, "Popen", forbid_worker)
+    tool = server.begin_imap_connection if imap else server.begin_mailbox_connection
+    result = tool("qa@example.org", same_device=True)
+    assert result["url"].split("#")[0] == "https://plugins.grebennikov.xyz/ya-ma"
+    assert "pairing_code" not in result
+    assert result["next_tool"] == "finish_mailbox_connection"
+
+
 def test_parallel_redeem_checks_provider_once_and_releases_after_failure(monkeypatch):
     vault = Vault()
     monkeypatch.setattr(accounts, "vault", lambda: vault)

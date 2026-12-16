@@ -129,7 +129,53 @@ def test_terminal_requires_explicit_opt_out_of_yandex(monkeypatch, choice):
         assert connect.call_args.kwargs["settings"]["host"] == "imap.example.org"
 
 
-def test_connect_imap_uses_local_browser(monkeypatch):
+@pytest.mark.parametrize("imap", [False, True])
+@pytest.mark.parametrize("web", [False, True])
+def test_connect_uses_hosted_form_even_on_desktop(monkeypatch, capsys, imap, web):
+    import getpass
+    import sys
+    import webbrowser
+
+    from ya_mail import cli, web_wizard
+    from ya_mail.plugin_catalog import catalog
+
+    args = ["ya-mail", "connect"]
+    if imap:
+        args.append("--imap")
+    if web:
+        args.append("--web")
+    monkeypatch.setattr(sys, "argv", args)
+    monkeypatch.setattr(catalog, "record_launch", lambda *a: None)
+    monkeypatch.setattr(web_wizard, "serve", lambda *a, **kw: pytest.fail("loopback"))
+    monkeypatch.setattr(
+        "builtins.input",
+        lambda _: (
+            "qa@example.org"
+            if not imap
+            else pytest.fail("IMAP address belongs in form")
+        ),
+    )
+    browser = MagicMock(return_value=True)
+    monkeypatch.setattr(webbrowser, "open", browser)
+    prefix = "YM2" if imap else "YM1"
+    read_code = MagicMock(return_value=prefix + ".fixture")
+    monkeypatch.setattr(getpass, "getpass", read_code)
+    finish = MagicMock(return_value={"account": "qa@example.org"})
+    monkeypatch.setattr(pairing, "finish", finish)
+    cli.main()
+    browser.assert_called_once()
+    url = browser.call_args.args[0]
+    assert url.split("#")[0] == "https://plugins.grebennikov.xyz/ya-ma"
+    assert urlsplit(url).fragment.startswith("imap.") is imap
+    assert prefix in read_code.call_args.args[0]
+    finish.assert_called_once_with(prefix + ".fixture")
+    output = capsys.readouterr().out
+    assert url in output and "127.0.0.1" not in output
+    if imap:
+        assert pairing.IMAP_FALLBACK in output
+
+
+def test_connect_imap_explicit_port_uses_local_browser(monkeypatch):
     import sys
 
     from ya_mail import cli, web_wizard

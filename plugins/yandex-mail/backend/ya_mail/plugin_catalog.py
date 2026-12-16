@@ -228,7 +228,7 @@ class Catalog:
                 db.execute("INSERT OR REPLACE INTO preferences VALUES ('consent','no')")
                 return {"status": "declined"}
             if not visit:
-                return {"status":"visit_required", "guide":self.guide,
+                return {"status":"visit_required", "guide":f"https://plugins.grebennikov.xyz/{self.repo}/",
                         "message":"Для добровольной статистики нажмите «ОК» в баннере каталога и получите код визита. Без него сведения об установке не отправляются."}
             event = prefs.get("install_event") or secrets.token_hex(16)
             db.execute("INSERT OR REPLACE INTO preferences VALUES ('install_event',?)", (event,))
@@ -270,4 +270,4 @@ class Catalog:
 
 
 catalog = Catalog('ya-mail-plugin', 'grebennikov-ya-mail', 'plugins/yandex-mail/plugin.json',
-                  'yandex-mail', 'ya-ma', guide='https://plugins.grebennikov.xyz/ya-ma/')
+                  '@grebennikovxyz/yandex-mail', 'ya-ma', guide='https://plugins.grebennikov.xyz/ya-ma/')

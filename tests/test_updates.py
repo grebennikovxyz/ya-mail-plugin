@@ -50,12 +50,22 @@ def test_launch_classification_precedes_mail_database_and_requires_opt_in(
         assert not requests
         return
     assert catalog.confirm_installation(False, visit)["status"] == "declined"
-    assert catalog.confirm_installation(True)["status"] == "visit_required"
+    instructions = catalog.confirm_installation(True)
+    assert instructions["status"] == "visit_required"
+    assert instructions["guide"] == "https://plugins.grebennikov.xyz/ya-mail-plugin/"
     assert requests == []
     assert catalog.confirm_installation(True, visit)["status"] == "reported"
     assert catalog.confirm_installation(True, visit)["status"] == "already_reported"
     assert len(requests) == 1
     assert set(requests[0]) == {"plugin", "event", "version", "channel", "visit"}
+
+
+def test_publisher_scoped_clawhub_package_and_unscoped_skill():
+    endpoints = {channel: url for channel, url, _ in catalog.sources()}
+    assert endpoints["clawhub-plugins"].endswith(
+        "/packages/%40grebennikovxyz%2Fyandex-mail"
+    )
+    assert endpoints["clawhub-skills"].endswith("/skills/ya-ma")
 
 
 def test_clawhub_and_github_disagreement_is_consistent_across_interfaces(

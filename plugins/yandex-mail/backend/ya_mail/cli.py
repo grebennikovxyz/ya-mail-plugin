@@ -30,11 +30,17 @@ def main():
         "--imap", action="store_true", help="Свой сервер IMAP и обычный пароль ящика"
     )
     interface = setup.add_mutually_exclusive_group()
-    interface.add_argument("--web", action="store_true", help="Мастер в браузере")
-    setup.add_argument("--port", type=int, default=8776)
+    interface.add_argument(
+        "--web",
+        action="store_true",
+        help="Мастер на plugins.grebennikov.xyz/ya-ma (по умолчанию)",
+    )
+    setup.add_argument(
+        "--port", type=int, help="Явно запустить локальную форму на этом порту"
+    )
     interface.add_argument("--terminal", action="store_true", help="Текстовый мастер")
     interface.add_argument(
-        "--local", action="store_true", help="Локальное окно без сайта каталога"
+        "--local", action="store_true", help="Локальный мастер без сайта"
     )
     config = actions.add_parser(
         "setup-origin", help="HTTPS-адрес формы подключения из чата"
@@ -170,12 +176,15 @@ def main():
                 "Локальный доступ отключён. Для отзыва пароля удалите его на",
                 wizard.PASSWORDS,
             )
-        elif args.web or (args.imap and not args.terminal):
+        elif not args.terminal and (
+            args.port is not None or (args.local and args.imap)
+        ):
             from .web_wizard import serve
 
-            if not 1 <= args.port <= 65535:
+            port = args.port if args.port is not None else 8776
+            if not 1 <= port <= 65535:
                 raise Problem("Укажите порт от 1 до 65535.")
-            serve(args.port, imap=args.imap)
+            serve(port, imap=args.imap)
         elif args.terminal and args.imap:
             wizard.terminal(imap=True)
         elif args.terminal:
@@ -196,15 +205,16 @@ def main():
 
             from . import pairing
 
-            print("Инструкция по установке:", catalog.guide)
-            link = pairing.challenge(input("Полный адрес ящика: ").strip())
+            email = "" if args.imap else input("Полный адрес ящика: ").strip()
+            link = pairing.challenge(email, imap=args.imap)
             print("Персональная ссылка:", link["url"])
             print(
-                "Если открылась карточка установки, перейдите прямо к форме:",
+                "Если мастер не открылся, используйте резервную ссылку:",
                 link["fallback_url"],
             )
             webbrowser.open(link["url"])
-            result = pairing.finish(getpass.getpass("Код YM1 из формы: ").strip())
+            prefix = "YM2" if args.imap else "YM1"
+            result = pairing.finish(getpass.getpass(f"Код {prefix} из формы: ").strip())
             print(result["account"])
             if "warning" in result:
                 print(result["warning"])

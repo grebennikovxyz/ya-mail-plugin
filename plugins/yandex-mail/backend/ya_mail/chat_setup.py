@@ -63,7 +63,9 @@ def begin(account, same_device, *, imap=False):
     public = (
         origin(config.read_text(encoding="utf-8").strip()) if config.exists() else ""
     )
-    if not public and not same_device:
+    # Older agents still pass same_device. Only an administrator-configured
+    # HTTPS origin needs a Gateway worker, regardless of browser location.
+    if not public:
         from .pairing import challenge
 
         if not account and not imap:
@@ -102,7 +104,7 @@ def begin(account, same_device, *, imap=False):
         finally:
             process.stdout.close()
     return {
-        "url": (public or f"http://127.0.0.1:{PORT}") + PATH,
+        "url": public + PATH,
         "pairing_code": code,
         "expires_in_seconds": TTL,
         "account": account,

@@ -156,7 +156,7 @@ def remove_collector(account: Short, folder: Short, revision: Short) -> dict:
 
 @mcp.tool(annotations=LOCAL)
 def begin_mailbox_connection(account: str = "", same_device: bool = False) -> dict:
-    """Start a private app-password form for the owner. Follow the returned form instructions in the owner's private chat. Set same_device only if the owner opens the browser on the Gateway host. Check list_accounts after submission."""
+    """Open the hosted Ya-Ma app-password wizard in the owner's private chat. Use the returned URL on any device. The legacy same_device option is ignored. Check list_accounts after submission."""
     from .chat_setup import begin
 
     return begin(account, same_device)
@@ -164,7 +164,7 @@ def begin_mailbox_connection(account: str = "", same_device: bool = False) -> di
 
 @mcp.tool(annotations=LOCAL)
 def begin_imap_connection(account: str = "", same_device: bool = False) -> dict:
-    """«Подключи IMAP» opens the private wizard for a custom IMAP server and optional SMTP. Address is optional. Never request passwords or server settings in chat. Set same_device only for a browser on the agent host."""
+    """«Подключи IMAP» opens the hosted Ya-Ma wizard for IMAP and optional SMTP. Address is optional. Never request passwords or server settings in chat. Use the returned URL on any device. The legacy same_device option is ignored."""
     from .chat_setup import begin
 
     return begin(account, same_device, imap=True)
