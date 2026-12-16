@@ -55,7 +55,10 @@ def test_custom_form_only_accepts_private_fields_after_pairing(monkeypatch):
                 "smtp_port": "465",
                 "smtp_security": "tls",
             }
-            assert request(fields)[0] == 403 and not writes
+            status, retry = request(fields)
+            assert status == 403 and not writes
+            assert 'name="preset" value="yandex" checked' not in retry
+            assert " a! " not in retry and "mx.example.org" not in retry
             fields["pair"] = "secret"
             assert request({**fields, "host": ["mx", "other"]})[0] == 400
             assert request({**fields, "preset": "yandex"})[0] == 400
@@ -75,6 +78,11 @@ def test_custom_form_only_accepts_private_fields_after_pairing(monkeypatch):
                 request({**preset, "preset": "yandex", "password": "fixture"})[0] == 200
             )
             assert writes[1] == (("qa@example.org", "fixture", "read"), {})
+            server.connected = False
+            incoming = {k: v for k, v in fields.items() if not k.startswith("smtp_")}
+            assert request({**incoming, "mode": "send"})[0] == 400
+            assert request(incoming)[0] == 200
+            assert writes[2][1]["settings"]["host"] == "mx.example.org"
         finally:
             server.shutdown()
             thread.join()

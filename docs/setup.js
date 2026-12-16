@@ -15,24 +15,28 @@ function showImap(email, yandexPreset) {
   get("email").value = email;
   get("email").readOnly = Boolean(email);
   get("password").maxLength = 512;
-  get("mode").onchange = () => { get("outgoing").hidden = get("mode").value !== "send"; };
-  get("mode").onchange();
+  const preset = get("preset");
+  get("mode").onchange = () => {
+    const send = get("mode").value === "send";
+    get("outgoing").hidden = !send;
+    get("outgoing").disabled = preset.checked || !send;
+  };
   for (const [prefix, tls, starttls] of [["", 993, 143], ["smtp_", 465, 587]]) {
     const security = get(prefix + "security");
     security.onchange = () => { get(prefix + "port").value = security.value === "tls" ? tls : starttls; };
   }
   // Older Ya-Ma versions only accept explicit IMAP settings in YM2.
-  const preset = get("preset");
   preset.checked = yandexPreset === true;
   get("preset-option").hidden = !preset.checked;
   preset.onchange = () => {
     const locked = preset.checked;
     get("password").value = get("login").value = "";
     get("password-label").textContent = locked ? "Пароль приложения Яндекса" : "Пароль ящика";
-    get("incoming").disabled = get("outgoing").disabled = locked;
+    get("incoming").disabled = locked;
+    get("mode").onchange();
     for (const prefix of ["", "smtp_"]) {
       const host = get(prefix + "host");
-      host.value = locked ? host.defaultValue : "";
+      host.value = locked ? host.dataset.yandex : "";
       get(prefix + "security").value = "tls";
       get(prefix + "security").onchange();
     }

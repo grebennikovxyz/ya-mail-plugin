@@ -163,8 +163,8 @@ def sealed_setup(pw, engine, device, public=False, imap=False):
                         for name in (
                             "",
                             "/connect/",
-                            "/connect/setup.js",
-                            "/connect/setup.css",
+                            "/connect/setup.js?v=2",
+                            "/connect/setup.css?v=2",
                         )
                     }
                     resources = []
@@ -306,6 +306,25 @@ def main():
                         )
                         page.goto(f"http://127.0.0.1:{server.server_port}/")
                         check_preset(page)
+                        page.locator("#preset").uncheck()
+                        page.locator("#pair").fill("incorrect-code")
+                        page.locator("#email").fill("qa@example.org")
+                        page.locator("#host").fill("imap.example.org")
+                        page.locator("#password").fill("fixture")
+                        page.locator("#mode").select_option("send")
+                        page.locator("#smtp_port").fill("70000")
+                        page.locator("#mode").select_option("read")
+                        expect(page.locator("#smtp_port")).to_be_disabled()
+                        page.get_by_role(
+                            "button", name="Проверить и подключить"
+                        ).click()
+                        expect(page.get_by_role("alert")).to_be_visible()
+                        expect(page.locator("#preset")).not_to_be_checked()
+                        expect(page.locator("#host")).to_be_enabled()
+                        expect(page.locator("#host")).to_have_value("")
+                        expect(page.locator("#password")).to_have_value("")
+                        connect.assert_not_called()
+                        page.locator("#preset").check()
                         page.locator("#pair").fill("fixture-code")
                         page.locator("#email").fill("qa@example.org")
                         page.locator("#password").fill("fixture")

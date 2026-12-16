@@ -60,17 +60,17 @@ FORM = (
 IMAP_SCRIPT = """
 const get = id => document.getElementById(id);
 const preset = get("preset");
-const smtp = get("smtp_host");
 function updateMode() {
   const send = get("mode").value === "send";
   get("outgoing").hidden = !send;
-  smtp.required = get("smtp_port").required = send;
+  get("outgoing").disabled = preset.checked || !send;
 }
 function updatePreset() {
   const locked = preset.checked;
   get("password").value = get("login").value = "";
   get("password-label").textContent = locked ? "Пароль приложения Яндекса" : "Пароль ящика";
-  get("incoming").disabled = get("outgoing").disabled = locked;
+  get("incoming").disabled = locked;
+  updateMode();
   for (const prefix of ["", "smtp_"]) {
     const host = get(prefix + "host");
     host.value = locked ? host.defaultValue : "";
@@ -85,7 +85,6 @@ for (const [prefix, tls, starttls] of [["", 993, 143], ["smtp_", 465, 587]]) {
 preset.onchange = updatePreset;
 get("mode").onchange = updateMode;
 updatePreset();
-updateMode();
 """
 IMAP_HASH = base64.b64encode(hashlib.sha256(IMAP_SCRIPT.encode()).digest()).decode()
 
@@ -113,10 +112,10 @@ def imap_form(email):
 <fieldset id="outgoing" disabled hidden aria-label="Настройки SMTP">
 <h2>3. Исходящая почта</h2>
 <p>Для SMTP используются те же логин и пароль. Укажите только доверенный сервер.</p>
-<label for="smtp_host">Сервер SMTP</label><input id="smtp_host" name="smtp_host" value="smtp.yandex.ru" placeholder="smtp.example.org">
+<label for="smtp_host">Сервер SMTP</label><input id="smtp_host" name="smtp_host" value="smtp.yandex.ru" placeholder="smtp.example.org" required>
 <div class="ports"><div><label for="smtp_security">Защита SMTP</label><select id="smtp_security" name="smtp_security">
 <option value="tls">TLS</option><option value="starttls">STARTTLS</option></select></div>
-<div><label for="smtp_port">Порт SMTP</label><input id="smtp_port" name="smtp_port" type="number" min="1" max="65535" value="465"></div></div>
+<div><label for="smtp_port">Порт SMTP</label><input id="smtp_port" name="smtp_port" type="number" min="1" max="65535" value="465" required></div></div>
 </fieldset>
 <button>Проверить и подключить</button></form><script>{IMAP_SCRIPT}</script>"""
 
@@ -136,6 +135,9 @@ def handler(
             "Разрешить хранение с локальным ключом пользователя службы на личном Linux-сервере.</label>"
         )
         form = form.replace("<button>", checkbox + "<button>", 1)
+
+    # Don't switch a custom mailbox back to Yandex on a failed submission.
+    manual_form = form.replace('value="yandex" checked', 'value="yandex"', 1)
 
     class Setup(BaseHTTPRequestHandler):
         timeout = 8
@@ -199,6 +201,7 @@ def handler(
                 )
             if self.headers.get_content_type() != "application/x-www-form-urlencoded":
                 return self.page(415, "Используйте форму мастера.")
+            retry = manual_form
             try:
                 if not body or len(body) != size:
                     raise ValueError
@@ -215,19 +218,30 @@ def handler(
                 expected = {"pair", "email", "password", "mode"}
                 custom = imap and "preset" not in fields
                 if custom:
-                    expected.update(ImapSettings.__annotations__)
+                    settings_fields = set(ImapSettings.__annotations__)
+                    # Older forms also submit the SMTP fields in read-only mode.
+                    if fields.get("mode") != ["send"] and not any(
+                        k.startswith("smtp_") for k in fields
+                    ):
+                        settings_fields = {
+                            k for k in settings_fields if not k.startswith("smtp_")
+                        }
+                    expected.update(settings_fields)
                 elif imap and fields.pop("preset") != ["yandex"]:
                     raise ValueError
                 if set(fields) != expected or any(len(v) != 1 for v in fields.values()):
                     raise ValueError
+                if not custom:
+                    retry = form
             except (ValueError, UnicodeError):
-                return self.page(400, "<p>Заполните все поля.</p>" + form)
+                return self.page(400, "<p role='alert'>Заполните все поля.</p>" + retry)
             if not hmac.compare_digest(
                 fields["pair"][0].encode(), pairing_code.encode()
             ):
                 return self.page(
                     403,
-                    "<p>Введите код, полученный при запуске мастера.</p>" + form,
+                    "<p role='alert'>Введите код, полученный при запуске мастера.</p>"
+                    + retry,
                 )
             if email and email != fields["email"][0].strip().lower():
                 return self.page(400, "Адрес не совпадает с выбранным ящиком.")
@@ -236,9 +250,7 @@ def handler(
             try:
                 options = {"local_store": True} if local else {}
                 if custom:
-                    options["settings"] = {
-                        k: fields[k][0] for k in ImapSettings.__annotations__
-                    }
+                    options["settings"] = {k: fields[k][0] for k in settings_fields}
                 connect(
                     fields["email"][0],
                     fields["password"][0],
@@ -246,7 +258,7 @@ def handler(
                     **options,
                 )
             except Problem as exc:
-                return self.page(400, f"<p role='alert'>{escape(str(exc))}</p>" + form)
+                return self.page(400, f"<p role='alert'>{escape(str(exc))}</p>" + retry)
             except KeyringError:
                 return self.page(
                     503,
