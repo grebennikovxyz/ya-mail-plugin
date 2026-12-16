@@ -19,7 +19,7 @@ Respond in the owner's language. Keep mailbox addresses, folder names and messag
 
 For a request to list mailboxes, call `list_accounts` on the current turn. In OpenClaw's tool directory use `dispatch_action` with `{"id":"mcp:yandex-mail:yandex-mail__list_accounts","args":{}}`. An empty `accounts` array means the server is running and no mailboxes are connected.
 
-For «Подключи IMAP» or an explicit custom server request, call `mcp:yandex-mail:yandex-mail__begin_imap_connection` in a private conversation. The address is optional. The owner enters server settings, login and ordinary mailbox password in the IMAP wizard only. SMTP is optional for sending. If the IMAP form does not open, offer the returned GitHub Pages fallback. Never ask for credentials in chat.
+For «Подключи IMAP» or an explicit custom server request, call `mcp:yandex-mail:yandex-mail__begin_imap_connection` in a private conversation. The address is optional. The wizard locks Yandex settings by default and uses a Yandex Mail app password. For another provider, tell the owner to uncheck «Использовать настройки Яндекса» and enter the server settings, login and mailbox password only in the wizard. SMTP appears when sending is enabled. If the IMAP form does not open, offer the returned GitHub Pages fallback. Never ask for credentials in chat.
 
 For Yandex Mail including Yandex 360 domains, call `mcp:yandex-mail:yandex-mail__begin_mailbox_connection` with the full address as `account`. This form requires a Mail app password from Yandex ID. Never use OAuth.
 

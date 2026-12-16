@@ -39,6 +39,18 @@ def _endpoint(protocol, tls_port, starttls_port):
 def terminal(*, imap=False):
     if not sys.stdin.isatty():
         raise Problem("Откройте ya-mail connect --terminal в интерактивном терминале.")
+    custom = False
+    if imap:
+        answer = (
+            input(
+                "Использовать настройки Яндекса (imap.yandex.ru:993, smtp.yandex.ru:465, TLS)? [Да/нет] "
+            )
+            .strip()
+            .lower()
+        )
+        custom = answer in ("нет", "н", "no", "n")
+        if not custom and answer not in ("", "да", "д", "yes", "y"):
+            raise Problem("Введите «да» для Яндекса или «нет» для другого сервера.")
     for n, (title, hint, url) in enumerate(() if imap else STEPS, 1):
         print(f"\n{n}. {title}\n{hint}\n{url}")
         if (
@@ -54,7 +66,7 @@ def terminal(*, imap=False):
     if choice not in ("1", "2", "3"):
         raise Problem("Выберите 1, 2 или 3.")
     mode = MODES[int(choice) - 1]
-    if imap:
+    if custom:
         settings = _endpoint("IMAP", 993, 143)
         settings["login"] = input("Логин [адрес ящика]: ")
         if mode == "send":

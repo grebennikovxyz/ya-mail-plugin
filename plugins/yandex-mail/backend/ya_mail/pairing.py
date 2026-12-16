@@ -58,6 +58,7 @@ def challenge(email, *, imap=False):
                 "email": email,
                 "key": encode(public),
                 "linux": sys.platform == "linux",
+                **({"yandexPreset": True} if imap else {}),
             },
             separators=(",", ":"),
         ).encode()
@@ -73,8 +74,9 @@ def challenge(email, *, imap=False):
         "next_tool": "finish_mailbox_connection",
         "instructions": (
             "Откройте форму «Подключить IMAP». Если она не открылась, используйте резервную ссылку fallback_url. "
-            "Укажите сервер, логин и пароль ящика только в форме. "
-            "Для отправки укажите также SMTP. Верните в личный чат только зашифрованный код YM2."
+            "Для Яндекса введите пароль приложения. Для другого сервера снимите галочку «Использовать настройки Яндекса» "
+            "и укажите сервер, логин и пароль ящика только в форме. Для отправки укажите также SMTP. "
+            "Верните в личный чат только зашифрованный код YM2."
             if imap
             else "Откройте персональную ссылку. Если открылась карточка установки, используйте прямую ссылку fallback_url того же сеанса. Проверьте адрес ящика. Создайте в Яндекс ID пароль приложения типа «Почта» и введите его в форму. Верните в личный чат только полученный код YM1."
         ),
@@ -147,7 +149,10 @@ def finish(envelope):
                         "UPDATE mailbox_pairings SET email=? WHERE id=?",
                         (email, ticket),
                     )
-                options["settings"] = settings
+                if settings != {"preset": "yandex"}:
+                    if "preset" in settings:
+                        raise ValueError
+                    options["settings"] = settings
             else:
                 mode, password, local = json.loads(clear)
             if (

@@ -17,23 +17,28 @@
 </ol>
 <section id="custom" hidden>
 <h2>1. Входящая почта</h2>
-<p>Сверьте сервер и порт с инструкцией вашего провайдера. Не копируйте их из чужого письма.</p>
 <label for="email">Полный адрес ящика</label><input id="email" type="email" maxlength="254" required autocomplete="off">
-<label for="host">Сервер IMAP</label><input id="host" placeholder="imap.example.org" required maxlength="253" autocapitalize="none" spellcheck="false">
+<div id="preset-option">
+<label class="preset"><input type="checkbox" id="preset" checked autocomplete="off" aria-describedby="hint">Использовать настройки Яндекса</label>
+<p class="hint" id="hint">Для другого сервера снимите галочку и укажите настройки из инструкции провайдера. При переключении пароль сбросится.</p>
+</div>
+<fieldset id="incoming" disabled aria-label="Настройки IMAP">
+<label for="host">Сервер IMAP</label><input id="host" value="imap.yandex.ru" placeholder="imap.example.org" required maxlength="253" autocapitalize="none" spellcheck="false">
 <div class="ports"><div><label for="security">Защита IMAP</label><select id="security"><option value="tls">TLS</option><option value="starttls">STARTTLS</option></select></div>
 <div><label for="port">Порт IMAP</label><input type="number" min="1" max="65535" value="993" required id="port"></div></div>
-<h2>2. Вход и права</h2>
-<label for="login">Логин, если отличается от адреса</label><input id="login" maxlength="254" autocomplete="off" autocapitalize="none" spellcheck="false">
+<label for="login">Логин, если отличается от адреса</label><input id="login" placeholder="Автоматически" maxlength="254" autocomplete="off" autocapitalize="none" spellcheck="false">
+</fieldset>
+<h2>2. Вход и права доступа</h2>
 </section>
 <label id="password-label" for="password">Пароль приложения</label><input type="password" id="password" aria-describedby="privacy" autocomplete="off" maxlength="160" required>
 <label for="mode">Доступ агента</label><select id="mode"><option value="read">Только чтение</option><option value="organize">Чтение, папки, метки и черновики</option><option value="send">Также разрешить отправку</option></select>
-<section id="outgoing" hidden>
+<fieldset id="outgoing" hidden disabled aria-label="Настройки SMTP">
 <h2>3. Исходящая почта</h2>
 <p>Ящик использует те же логин и пароль для входа по SMTP. Укажите только доверенный сервер отправки.</p>
-<label for="smtp_host">Сервер SMTP</label><input id="smtp_host" placeholder="smtp.example.org" required maxlength="253" autocapitalize="none" spellcheck="false">
+<label for="smtp_host">Сервер SMTP</label><input id="smtp_host" value="smtp.yandex.ru" placeholder="smtp.example.org" required maxlength="253" autocapitalize="none" spellcheck="false">
 <div class="ports"><div><label for="smtp_security">Защита SMTP</label><select id="smtp_security"><option value="tls">TLS</option><option value="starttls">STARTTLS</option></select></div>
 <div><label for="smtp_port">Порт SMTP</label><input type="number" min="1" max="65535" value="465" required id="smtp_port"></div></div>
-</section>
+</fieldset>
 <label id="storage" hidden><input type="checkbox" id="local"> Разрешить хранение на моём Linux-сервере с локальным ключом вместо системного хранилища паролей. Ключ доступен пользователю службы и администратору.</label>
 <p>Браузер зашифрует пароль для вашей установки Ya-Ma. В личный чат отправьте только полученный код.</p>
 <button type="button" id="encrypt">Получить код для чата</button></section>

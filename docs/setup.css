@@ -12,3 +12,8 @@ footer { margin-top: 2rem; font-size: .9rem }
 input:not([type=checkbox]), select { min-width: 0 }
 h2 { font-size: 1.2rem; margin: 1.4rem 0 .5rem }
 #status { overflow-wrap: anywhere }
+fieldset { min-width: 0; border: 0; margin: 0; padding: 0 }
+input:disabled, select:disabled { color: CanvasText; background: ButtonFace; opacity: .8; -webkit-text-fill-color: currentColor }
+.preset { display: flex; gap: .6rem; align-items: center; font-weight: 600; cursor: pointer }
+#preset { width: 1.2rem; height: 1.2rem; margin: 0; flex: none; accent-color: #53364f }
+.hint { margin: .3rem 0; font-size: .92rem }

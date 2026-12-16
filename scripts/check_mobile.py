@@ -49,6 +49,58 @@ def check_public(docs):
             ).read_bytes().replace(b"\r\n", b"\n"), name
 
 
+def check_preset(page):
+    preset = page.get_by_label("Использовать настройки Яндекса", exact=True)
+    expect(preset).to_be_checked()
+    for name in ("email", "password", "mode"):
+        expect(page.locator("#" + name)).to_be_enabled()
+    mode = page.locator("#mode")
+    expect(mode).to_have_value("read")
+    expect(page.locator("#smtp_host")).to_be_hidden()
+    mode.select_option("send")
+    fields = {
+        "host": "imap.yandex.ru",
+        "port": "993",
+        "security": "tls",
+        "login": "",
+        "smtp_host": "smtp.yandex.ru",
+        "smtp_port": "465",
+        "smtp_security": "tls",
+    }
+    password = page.locator("#password")
+
+    def locked():
+        for name, expected in fields.items():
+            field = page.locator("#" + name)
+            expect(field).to_be_visible()
+            expect(field).to_have_value(expected)
+            expect(field).to_be_disabled()
+        expect(page.get_by_label("Пароль приложения Яндекса")).to_be_visible()
+        assert page.evaluate(
+            "document.documentElement.scrollWidth <= window.innerWidth"
+        )
+
+    locked()
+    password.fill("fixture")
+    preset.uncheck()
+    expect(password).to_have_value("")
+    expect(page.get_by_label("Пароль ящика", exact=True)).to_be_visible()
+    for name in fields:
+        expect(page.locator("#" + name)).to_be_enabled()
+    for name in ("host", "smtp_host"):
+        expect(page.locator("#" + name)).to_have_value("")
+        page.locator("#" + name).fill("mx.example.org")
+    page.locator("#login").fill("operator")
+    for prefix, port in [("", "143"), ("smtp_", "587")]:
+        page.locator("#" + prefix + "security").select_option("starttls")
+        expect(page.locator("#" + prefix + "port")).to_have_value(port)
+    password.fill("fixture2")
+    preset.check()
+    expect(password).to_have_value("")
+    locked()
+    mode.select_option("read")
+
+
 def sealed_setup(pw, engine, device, public=False, imap=False):
     from functools import partial
     from http.server import SimpleHTTPRequestHandler
@@ -123,14 +175,9 @@ def sealed_setup(pw, engine, device, public=False, imap=False):
                         expect(
                             page.get_by_role("heading", name="Подключить IMAP")
                         ).to_be_visible(timeout=3500)
-                        assert "Яндекс ID" not in page.locator("body").inner_text()
-                        assert page.evaluate(
-                            "document.documentElement.scrollWidth <= window.innerWidth"
-                        )
-                        page.on(
-                            "request", lambda r: resources.append(r.url.split("#")[0])
-                        )
                         before = len(resources)
+                        check_preset(page)
+                        page.locator("#preset").uncheck()
                         page.locator("#email").fill("qa@example.org")
                         page.locator("#host").fill("imap.example.org")
                         page.locator("#login").fill("operator")
@@ -166,6 +213,31 @@ def sealed_setup(pw, engine, device, public=False, imap=False):
                             settings["smtp_host"] == "smtp.example.org"
                             and settings["security"] == "starttls"
                         )
+                        session = server.begin_imap_connection()
+                        page.goto(
+                            target.split("#")[0]
+                            + "#"
+                            + urlsplit(session["url"]).fragment
+                        )
+                        before = len(resources)
+                        expect(page.locator("#preset")).to_be_checked()
+                        page.locator("#email").fill("other@example.org")
+                        page.locator("#mode").select_option("send")
+                        page.locator("#smtp_host").evaluate(
+                            "(el) => el.value = 'mx.example.org'"
+                        )
+                        page.locator("#password").fill("fixture")
+                        page.locator("#encrypt").click()
+                        expect(page.locator("#code")).to_have_value(
+                            re.compile(r"^YM2\.")
+                        )
+                        assert pairing.finish(page.locator("#code").input_value())[
+                            "connected"
+                        ]
+                        verify.assert_called_with(
+                            "other@example.org", "fixture", "send"
+                        )
+                        assert len(resources) == before
                         print(f"{device}: private IMAP form OK")
                         return
                     expect(
@@ -229,6 +301,26 @@ def main():
                     browser = engine.launch()
                     try:
                         page = browser.new_page(**pw.devices[device], locale="ru-RU")
+                        server.RequestHandlerClass = web_wizard.handler(
+                            "fixture-code", imap=True
+                        )
+                        page.goto(f"http://127.0.0.1:{server.server_port}/")
+                        check_preset(page)
+                        page.locator("#pair").fill("fixture-code")
+                        page.locator("#email").fill("qa@example.org")
+                        page.locator("#password").fill("fixture")
+                        page.get_by_role(
+                            "button", name="Проверить и подключить"
+                        ).click()
+                        expect(
+                            page.get_by_text("Ящик подключён.", exact=False)
+                        ).to_be_visible()
+                        connect.assert_called_once_with(
+                            "qa@example.org", "fixture", "read"
+                        )
+                        connect.reset_mock()
+                        server.connected = False
+                        server.RequestHandlerClass = web_wizard.handler("fixture-code")
                         page.goto(f"http://127.0.0.1:{server.server_port}/")
                         assert page.evaluate(
                             "document.documentElement.scrollWidth <= window.innerWidth"

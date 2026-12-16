@@ -39,7 +39,9 @@ def test_custom_form_only_accepts_private_fields_after_pairing(monkeypatch):
 
             status, html = request()
             assert status == 200 and "Подключить IMAP" in html
-            assert "Яндекс ID" not in html and "пароль приложения" not in html.lower()
+            assert 'name="preset" value="yandex" checked' in html
+            assert 'value="imap.yandex.ru"' in html
+            assert 'value="smtp.yandex.ru"' in html
             fields = {
                 "pair": "wrong",
                 "email": "qa@example.org",
@@ -56,11 +58,23 @@ def test_custom_form_only_accepts_private_fields_after_pairing(monkeypatch):
             assert request(fields)[0] == 403 and not writes
             fields["pair"] = "secret"
             assert request({**fields, "host": ["mx", "other"]})[0] == 400
+            assert request({**fields, "preset": "yandex"})[0] == 400
+            preset = {k: fields[k] for k in ("pair", "email", "mode", "password")}
+            assert request({**preset, "preset": "other"})[0] == 400
+            assert (
+                request({**preset, "preset": "yandex", "host": "mx.example.org"})[0]
+                == 400
+            )
             assert not writes
             assert request(fields)[0] == 200
             assert writes[0][0] == ("qa@example.org", " a! ", "read")
             assert writes[0][1]["settings"]["host"] == "mx.example.org"
             assert request(fields)[0] == 410
+            server.connected = False
+            assert (
+                request({**preset, "preset": "yandex", "password": "fixture"})[0] == 200
+            )
+            assert writes[1] == (("qa@example.org", "fixture", "read"), {})
         finally:
             server.shutdown()
             thread.join()

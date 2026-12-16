@@ -16,7 +16,7 @@ def decode(value):
     return base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
 
 
-def seal(fragment, address, password, mode="read"):
+def seal(fragment, address, password, mode="read", settings=None):
     data = json.loads(decode(fragment.removeprefix("imap.")))
     ticket = data["id"]
     key = serialization.load_der_public_key(decode(data["key"]))
@@ -30,7 +30,7 @@ def seal(fragment, address, password, mode="read"):
         ),
     )
     payload = json.dumps(
-        [mode, password, False, address, {"host": "mx.example.org"}]
+        [mode, password, False, address, settings or {"host": "mx.example.org"}]
     ).encode()
     encrypted = AESGCM(secret).encrypt(nonce, payload, label)
     return f"YM2.{ticket}.{pairing.encode(wrapped)}.{pairing.encode(nonce + encrypted)}"
@@ -63,6 +63,32 @@ def test_imap_open_from_chat_without_sharing_password_or_address(monkeypatch):
     assert imap.call_count == 1
 
 
+def test_imap_preset_uses_native_yandex_and_rejects_overrides(monkeypatch):
+    vault = Vault()
+    monkeypatch.setattr(accounts, "vault", lambda: vault)
+    imap = MagicMock()
+    monkeypatch.setattr(transport, "IMAPClient", imap)
+    email = "qa@example.org"
+    fragment = urlsplit(server.begin_imap_connection(email)["url"]).fragment
+    preset = {"preset": "yandex"}
+    with pytest.raises(accounts.Problem):
+        pairing.finish(
+            seal(
+                fragment,
+                email,
+                "fixture",
+                settings={**preset, "host": "mx.example.org"},
+            )
+        )
+    assert not imap.called
+    assert pairing.finish(seal(fragment, email, "test pass", settings=preset))[
+        "connected"
+    ]
+    account = accounts.current(email)
+    assert account.settings is None and account.password == "testpass"
+    assert imap.call_args.args[0] == "imap.yandex.ru"
+
+
 def test_session_cannot_switch_provider_or_bound_address(monkeypatch):
     imap = MagicMock()
     monkeypatch.setattr(transport, "IMAPClient", imap)
@@ -77,7 +103,33 @@ def test_session_cannot_switch_provider_or_bound_address(monkeypatch):
     assert not accounts.profiles()
 
 
-def test_connect_imap_uses_local_browser_without_yandex(monkeypatch):
+@pytest.mark.parametrize("choice", ["", "нет", "ошибка"])
+def test_terminal_requires_explicit_opt_out_of_yandex(monkeypatch, choice):
+    from ya_mail import wizard
+
+    connect = MagicMock()
+    password = MagicMock(return_value="fixture")
+    email = "qa@example.org"
+    answers = iter([choice, email, "", "imap.example.org", "", "", ""])
+    monkeypatch.setattr(wizard.sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda _: next(answers))
+    monkeypatch.setattr(wizard.getpass, "getpass", password)
+    monkeypatch.setattr(wizard, "connect", connect)
+    if choice == "ошибка":
+        with pytest.raises(accounts.Problem):
+            wizard.terminal(imap=True)
+        password.assert_not_called()
+        connect.assert_not_called()
+        return
+    wizard.terminal(imap=True)
+    if not choice:
+        connect.assert_called_once_with(email, "fixture", "read")
+        assert "приложения" in password.call_args.args[0]
+    else:
+        assert connect.call_args.kwargs["settings"]["host"] == "imap.example.org"
+
+
+def test_connect_imap_uses_local_browser(monkeypatch):
     import sys
 
     from ya_mail import cli, web_wizard
