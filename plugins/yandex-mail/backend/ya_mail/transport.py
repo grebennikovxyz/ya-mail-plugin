@@ -23,7 +23,11 @@ def mailbox(account):
             yield client
     except LoginError:
         raise Problem(
-            "Яндекс отклонил вход. Сверьте адрес ящика, пароль приложения типа «Почта» и разрешение на вход по IMAP в настройках Почты."
+            "Яндекс отклонил вход по IMAP. Откройте «Почтовые программы» "
+            "в нужном ящике (https://mail.yandex.ru/#setup/client). Включите "
+            "«С сервера imap.yandex.ru по протоколу IMAP» и «Пароли приложений "
+            "и OAuth-токены», затем сохраните изменения. Используйте пароль "
+            "приложения типа «Почта», выпущенный в Яндекс ID этого ящика."
         ) from None
     except imaplib.IMAP4.error:
         raise Problem(
