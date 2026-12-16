@@ -1,4 +1,5 @@
 import hashlib
+import ipaddress
 import json
 import os
 import re
@@ -6,7 +7,7 @@ import sqlite3
 import stat
 import sys
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from typing import Literal
 from uuid import uuid4
 
@@ -32,15 +33,93 @@ def address(value: str) -> str:
     return value
 
 
+def _host(value):
+    if not isinstance(value, str) or not value or len(value) > 253:
+        raise Problem("Укажите имя почтового сервера.")
+    value = value.strip()
+    try:
+        return str(ipaddress.ip_address(value))
+    except ValueError:
+        pass
+    try:
+        host = value.encode("idna").decode("ascii").lower()
+    except UnicodeError:
+        host = ""
+    if len(host) > 253 or not all(
+        re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", part)
+        for part in host.split(".")
+    ):
+        raise Problem("Укажите имя сервера без протокола, пути и порта.")
+    return host
+
+
+def _port(value, security):
+    if security not in ("tls", "starttls"):
+        raise Problem("Выберите TLS или STARTTLS.")
+    if isinstance(value, str) and re.fullmatch("[0-9]{1,5}", value):
+        value = int(value)
+    if type(value) is not int or not 1 <= value <= 65535:
+        raise Problem("Укажите порт от 1 до 65535.")
+    return value
+
+
+@dataclass(frozen=True)
+class ImapSettings:
+    host: str
+    port: int
+    security: str
+    login: str
+    smtp_host: str = ""
+    smtp_port: int = 465
+    smtp_security: str = "tls"
+
+    @classmethod
+    def parse(cls, settings, email, mode):
+        if (
+            not isinstance(settings, dict)
+            or settings.keys() - cls.__annotations__.keys()
+        ):
+            raise Problem("Проверьте поля формы IMAP.")
+        login = settings.get("login", "")
+        if not isinstance(login, str) or len(login) > 254 or not login.isprintable():
+            raise Problem("Проверьте логин почтового сервера.")
+        security = settings.get("security", "tls")
+        smtp = {}
+        if mode == "send":
+            if not settings.get("smtp_host"):
+                raise Problem("Для отправки укажите сервер SMTP.")
+            secure = settings.get("smtp_security", "tls")
+            smtp = dict(
+                smtp_host=_host(settings["smtp_host"]),
+                smtp_port=_port(settings.get("smtp_port", 465), secure),
+                smtp_security=secure,
+            )
+        return cls(
+            _host(settings.get("host")),
+            _port(settings.get("port", 993), security),
+            security,
+            login.strip() or email,
+            **smtp,
+        )
+
+    def identity(self):
+        return hashlib.sha256(
+            json.dumps([self.host, self.port, self.login]).encode()
+        ).hexdigest()
+
+
 @dataclass(frozen=True)
 class Account:
     email: str
     mode: Mode
     password: str = field(repr=False)
     revision: str | None = field(default=None, repr=False, compare=False)
+    settings: ImapSettings | None = field(default=None, repr=False)
 
     @property
     def login(self):
+        if self.settings:
+            return self.settings.login
         name, domain = self.email.split("@")
         return name if domain.lower() == "yandex.ru" else self.email
 
@@ -81,6 +160,9 @@ def database():
                 secret TEXT PRIMARY KEY, email TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS accounts(
                 email TEXT PRIMARY KEY, mode TEXT NOT NULL, secret TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS imap_profiles(
+                email TEXT PRIMARY KEY REFERENCES accounts(email) ON DELETE CASCADE,
+                identity TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS release_checks(
                 id INTEGER PRIMARY KEY CHECK(id=1), enabled INTEGER NOT NULL DEFAULT 1,
                 attempt INTEGER NOT NULL DEFAULT 0, success INTEGER, latest TEXT,
@@ -200,9 +282,11 @@ def profiles():
             {k: v for k, v in dict(r).items() if v is not None}
             for r in db.execute(
                 """SELECT a.email,a.mode,n.name,
+                    CASE WHEN i.email IS NOT NULL THEN 'imap' END AS provider,
                     CASE WHEN EXISTS(SELECT 1 FROM retired_vault_keys r WHERE r.email=a.email)
                     THEN 1 END AS cleanup_pending
-                    FROM accounts a LEFT JOIN mailbox_names n ON a.email=n.email ORDER BY a.email"""
+                    FROM accounts a LEFT JOIN mailbox_names n ON a.email=n.email
+                    LEFT JOIN imap_profiles i ON i.email=a.email ORDER BY a.email"""
             )
         ]
 
@@ -236,7 +320,12 @@ def retry_vault_cleanup(email=None):
 def save(account, *, local_store=False, ticket=None, claim=None):
     from . import local_vault
 
-    value = json.dumps([account.email, account.mode, account.password])
+    record = [account.email, account.mode, account.password]
+    identity = None
+    if account.settings:
+        record.append(asdict(account.settings))
+        identity = account.settings.identity()
+    value = json.dumps(record, ensure_ascii=False)
     use_file = local_store and sys.platform == "linux"
     backend = None if use_file else vault()
     key = local_vault.seal(value) if use_file else uuid4().hex
@@ -253,8 +342,14 @@ def save(account, *, local_store=False, ticket=None, claim=None):
         ):
             raise Problem("Срок подключения истёк или код уже использован.")
         old = db.execute(
-            "SELECT secret FROM accounts WHERE email=?", (account.email,)
+            "SELECT secret,identity FROM accounts LEFT JOIN imap_profiles USING(email) WHERE email=?",
+            (account.email,),
         ).fetchone()
+        if old and old["identity"] != identity:
+            raise Problem(
+                "Адрес уже подключён к другому серверу или логину. "
+                "Сначала проверьте настройки. Смена ящика требует отдельного отключения."
+            )
         retire = old is not None and not old["secret"].startswith("local:")
         if retire:
             db.execute(
@@ -269,6 +364,11 @@ def save(account, *, local_store=False, ticket=None, claim=None):
                        DO UPDATE SET mode=excluded.mode, secret=excluded.secret""",
                 (account.email, account.mode, key),
             )
+            if identity is not None:
+                db.execute(
+                    "INSERT OR IGNORE INTO imap_profiles VALUES (?,?)",
+                    (account.email, identity),
+                )
             db.commit()
         except Exception:
             if backend is not None:
@@ -309,7 +409,8 @@ def current(email, access: Mode = "read"):
     with database() as db:
         db.execute("BEGIN")
         row = db.execute(
-            "SELECT secret FROM accounts WHERE email=?", (email,)
+            "SELECT secret,identity FROM accounts LEFT JOIN imap_profiles USING(email) WHERE email=?",
+            (email,),
         ).fetchone()
         data = None
         if row:
@@ -325,7 +426,11 @@ def current(email, access: Mode = "read"):
         raise Problem(
             "Подключите этот ящик на своём компьютере командой ya-mail connect."
         )
-    account = Account(*json.loads(data), revision=revision_of(key))
+    saved_email, mode, password, *extra = json.loads(data)
+    settings = ImapSettings.parse(extra[0], saved_email, mode) if extra else None
+    if (settings.identity() if settings else None) != row["identity"]:
+        raise Problem("Не удалось проверить настройки ящика. Повторите подключение.")
+    account = Account(saved_email, mode, password, revision_of(key), settings)
     if (
         account.email != email
         or account.mode not in MODES
