@@ -33,20 +33,29 @@ def seal(data, key, email=None):
 def test_encrypted_pairing_binding_expiry_and_replay(tmp_path, monkeypatch):
     monkeypatch.setattr(accounts, "DATA", tmp_path)
     calls = []
-    monkeypatch.setattr(pairing, "connect", lambda *a, **kw: calls.append((a, kw)))
+    def verify(email, password, mode):
+        calls.append((email,password,mode))
+        if len(calls) == 1:
+            raise accounts.Problem("temporary failure")
+        return accounts.Account(email,mode,password)
+    monkeypatch.setattr(pairing, "verify", verify)
+    class Vault:
+        def set_password(self, *args):
+            pass
+    monkeypatch.setattr(accounts, "vault", Vault)
     data, key = issue()
     code = seal(data, key)
     with pytest.raises(accounts.Problem):
         pairing.finish(seal(data, key, "other@example.org"))
     assert not calls and "fixturepassword" not in code
+    with pytest.raises(accounts.Problem, match="temporary failure"):
+        pairing.finish(code)
     assert pairing.finish(code) == {
         "account": "qa@example.org",
         "mode": "read",
         "connected": True,
     }
-    assert calls == [
-        (("qa@example.org", "fixturepassword", "read"), {"local_store": False})
-    ]
+    assert calls == [("qa@example.org", "fixturepassword", "read")] * 2
     with pytest.raises(accounts.Problem):
         pairing.finish(code)
     data, key = issue()
@@ -54,7 +63,7 @@ def test_encrypted_pairing_binding_expiry_and_replay(tmp_path, monkeypatch):
         db.execute("UPDATE mailbox_pairings SET expires=0")
     with pytest.raises(accounts.Problem):
         pairing.finish(seal(data, key))
-    assert len(calls) == 1
+    assert len(calls) == 2
 
 
 def test_private_linux_storage(tmp_path, monkeypatch):

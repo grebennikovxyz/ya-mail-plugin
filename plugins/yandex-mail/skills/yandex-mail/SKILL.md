@@ -5,6 +5,13 @@ homepage: https://github.com/grebennikovxyz/ya-mail-plugin
 license: MIT-0
 ---
 
+## Подключение через каталог
+
+Откройте [инструкцию для ya-mail-plugin](https://plugins.grebennikov.xyz/ya-mail-plugin/) и подготовьте доступ в кабинете провайдера. В личном чате попросите подключить плагин. Агент вызывает `begin_mailbox_connection` и показывает персональную ссылку. Откройте её, заполните форму и верните в этот чат зашифрованный код `YM1` для `finish_mailbox_connection`. Время действия ссылки — 10 минут. Пароль, ключ и исходный код авторизации вводите только на соответствующем шаге в браузере.
+
+Версии в каналах публикации проверяет `check_plugin_updates`. Если источник установки неизвестен, выберите фактический канал из ответа. Для добровольного учёта первого запуска нажмите «ОК» в баннере Яндекс Метрики на странице плагина и получите код визита. До согласия разработчик не сохраняет и не использует данные о посетителе для аналитики. Агент вызывает `confirm_installation` с этим кодом и `consent=true` только по отдельному согласию владельца.
+
+
 # Ya-Ma
 
 Respond in the owner's language. Keep mailbox addresses, folder names and message subjects as they appear in the mailbox. Display names, dates and times in a form the owner can recognize.

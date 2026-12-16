@@ -30,7 +30,8 @@ def sealed_setup(pw, engine, device):
         try:
             with (
                 patch.object(accounts, "DATA", Path(tmp)),
-                patch.object(pairing, "connect") as connect,
+                patch.object(pairing, "verify", side_effect=lambda email, password, mode: accounts.Account(email, mode, password)) as verify,
+                patch.object(accounts, "vault"),
             ):
                 fragment = urlsplit(pairing.challenge("qa@example.org")["url"]).fragment
                 browser = engine.launch()
@@ -52,9 +53,7 @@ def sealed_setup(pw, engine, device):
                     assert code.startswith("YM1.") and "fixturepass" not in code
                     assert not requests, "Encrypting a password must not send a request"
                     assert pairing.finish(code)["connected"]
-                    connect.assert_called_once_with(
-                        "qa@example.org", "fixturepass", "read", local_store=False
-                    )
+                    verify.assert_called_once_with("qa@example.org", "fixturepass", "read")
                     print(f"{device}: encrypted app-password exchange OK")
                 finally:
                     browser.close()

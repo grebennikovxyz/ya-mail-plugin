@@ -1,4 +1,43 @@
 {
+  "confirm_installation": {
+    "description": "Report only with explicit user consent and the visit code issued after clicking OK in the catalogue analytics banner. Use consent=false to decline.",
+    "fields": [
+      {
+        "name": "consent",
+        "type": "boolean",
+        "required": true
+      },
+      {
+        "name": "visit",
+        "type": "string",
+        "default": ""
+      },
+      {
+        "name": "channel",
+        "type": "string",
+        "default": "unknown"
+      }
+    ]
+  },
+  "check_plugin_updates": {
+    "description": "Check versions in the publication channels and configure background checks.",
+    "fields": [
+      {
+        "name": "refresh",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "name": "channel",
+        "type": "string",
+        "default": ""
+      },
+      {
+        "name": "automatic",
+        "type": "boolean"
+      }
+    ]
+  },
   "list_accounts": {
     "description": "List locally connected addresses and their access modes. For a new mailbox call begin_mailbox_connection.",
     "fields": []
