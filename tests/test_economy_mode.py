@@ -14,6 +14,7 @@ ALLOWED = {
     "list_labels",
     "count_messages",
     "search_message_ids",
+    "search_email_ids",
     "search_messages",
     "read_message",
     "read_messages",

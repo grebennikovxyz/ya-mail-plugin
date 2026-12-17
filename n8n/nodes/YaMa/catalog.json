@@ -20,7 +20,7 @@
     ]
   },
   "check_plugin_updates": {
-    "description": "Check versions in the publication channels and configure background checks.",
+    "description": "Check release channels. Use direct_question=true only for a live question about the plugin version.",
     "fields": [
       {
         "name": "refresh",
@@ -39,7 +39,7 @@
     ]
   },
   "list_accounts": {
-    "description": "List connected addresses and modes. Use begin_mailbox_connection for Yandex or begin_imap_connection for a custom server.",
+    "description": "List connected addresses and modes. Use direct_question=true only for a live user request to list mailboxes, never for scheduled or internal checks.",
     "fields": []
   },
   "list_sending_addresses": {
@@ -184,8 +184,22 @@
       }
     ]
   },
+  "begin_plugin_connection": {
+    "description": "Start a private Ya-Ma wizard without an address. Yandex settings are locked by default.",
+    "fields": []
+  },
+  "finish_plugin_connection": {
+    "description": "Redeem the sealed Ya-Ma code from the private wizard once. Never provide plaintext.",
+    "fields": [
+      {
+        "name": "code",
+        "type": "string",
+        "required": true
+      }
+    ]
+  },
   "version_status": {
-    "description": "Show the installed version and compare the installation channel, using GitHub for legacy installs.",
+    "description": "Compare installed and available versions. Use direct_question=true only for a live question about the plugin version.",
     "fields": [
       {
         "name": "refresh",
@@ -394,6 +408,41 @@
       }
     ]
   },
+  "search_email_ids": {
+    "description": "Return mailbox references, the count on this page and next_before without previews.",
+    "fields": [
+      {
+        "name": "account",
+        "type": "string",
+        "required": true
+      },
+      {
+        "name": "filters",
+        "type": "object",
+        "required": true
+      },
+      {
+        "name": "folder",
+        "type": "string"
+      },
+      {
+        "name": "limit",
+        "type": "integer",
+        "default": 100,
+        "minimum": 1,
+        "maximum": 100
+      },
+      {
+        "name": "before",
+        "type": "object"
+      },
+      {
+        "name": "include_archive",
+        "type": "boolean",
+        "default": false
+      }
+    ]
+  },
   "read_message": {
     "description": "Read without marking seen. Use compact=true for plain text from HTML and retain that setting across pages. Apply the mailbox learning and export settings.",
     "fields": [
@@ -511,7 +560,7 @@
         "type": "integer",
         "default": 5,
         "minimum": 1,
-        "maximum": 10
+        "maximum": 100
       },
       {
         "name": "include_archive",
@@ -717,6 +766,72 @@
       {
         "name": "color",
         "type": "string"
+      }
+    ]
+  },
+  "preview_label": {
+    "description": "Freeze a single label addition for up to 5000 matches in one folder for 24 hours.",
+    "fields": [
+      {
+        "name": "account",
+        "type": "string",
+        "required": true
+      },
+      {
+        "name": "filters",
+        "type": "object",
+        "required": true
+      },
+      {
+        "name": "label",
+        "type": "string",
+        "required": true
+      },
+      {
+        "name": "folder",
+        "type": "string",
+        "default": "INBOX"
+      }
+    ]
+  },
+  "apply_label": {
+    "description": "Apply one approved page or undo verified changes from preview_label. Repeat until remaining is zero.",
+    "fields": [
+      {
+        "name": "account",
+        "type": "string",
+        "required": true
+      },
+      {
+        "name": "job_id",
+        "type": "string",
+        "required": true
+      },
+      {
+        "name": "undo",
+        "type": "boolean",
+        "default": false
+      }
+    ]
+  },
+  "label_status": {
+    "description": "Show progress and exceptions for one label job. Continue with next_after_uid.",
+    "fields": [
+      {
+        "name": "account",
+        "type": "string",
+        "required": true
+      },
+      {
+        "name": "job_id",
+        "type": "string",
+        "required": true
+      },
+      {
+        "name": "after_uid",
+        "type": "integer",
+        "default": 0,
+        "minimum": 0
       }
     ]
   },

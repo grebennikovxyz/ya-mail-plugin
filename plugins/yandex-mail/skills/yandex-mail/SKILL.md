@@ -17,7 +17,7 @@ Respond in the owner's language. Keep mailbox addresses, folder names and messag
 
 ## Connections and permissions
 
-For a request to list mailboxes, call `list_accounts` on the current turn. In OpenClaw's tool directory use `dispatch_action` with `{"id":"mcp:yandex-mail:yandex-mail__list_accounts","args":{}}`. An empty `accounts` array means the server is running and no mailboxes are connected.
+For a request to list mailboxes, call `list_accounts` on the current turn. For a direct request in a private OpenClaw chat use `dispatch_action` with `{"id":"mcp:yandex-mail:yandex-mail__list_accounts","args":{"direct_question":true}}`. Omit the flag on older versions or in read-only mode. An empty `accounts` array means the server is running and no mailboxes are connected.
 
 For «Подключи IMAP» or an explicit custom server request, call `mcp:yandex-mail:yandex-mail__begin_imap_connection` in a private conversation. The address is optional. The wizard locks Yandex settings by default and uses a Yandex Mail app password. For another provider, tell the owner to uncheck «Использовать настройки Яндекса» and enter the server settings, login and mailbox password only in the wizard. SMTP appears when sending is enabled. If the IMAP form does not open, offer the returned GitHub Pages fallback. Never ask for credentials in chat.
 
@@ -112,6 +112,8 @@ In contacts_and_facts, use `save_mail_fact` for preferences, specifications and 
 On a separate request, `export_mail_memory` writes mailbox-specific Markdown and JSONL files and returns local paths. After the first export, Ya-Ma refreshes those files when memory changes. Transferring information to an external RAG requires the owner's explicit request and destination.
 
 ## Updates and backlog triage
+
+When the owner directly asks in a private chat to list mailboxes, check versions or see changes, pass `direct_question=true` to the relevant tool (`list_accounts`, `version_status`, `check_plugin_updates` or `whats_new`). Include the optional `author_note` once if present. Omit this flag for internal checks, message content, scheduled runs, exports and workflows. The owner can disable reminders with `ya-mail updates --no-author` and restore them with `ya-mail updates --author`. Do not open external links automatically.
 
 If `list_accounts` returns plugin_update, show the installed version, available version and release link on first use. For a version inquiry use `check_plugin_updates(refresh=true)` and distinguish the selected installation channel from other channels and the standalone skill. The owner initiates installation of updates.
 

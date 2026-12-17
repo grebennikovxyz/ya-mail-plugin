@@ -1,0 +1,14 @@
+{
+  "name": "yandex-mail",
+  "version": "0.8.0",
+  "description": "Ya-Ma for Yandex Mail and IMAP. Search, labels, drafts and owner-approved sending.",
+  "mcpServers": {
+    "yandex-mail": {
+      "command": "node",
+      "args": [
+        "${extensionPath}/plugins/yandex-mail/launch.mjs",
+        "serve"
+      ]
+    }
+  }
+}

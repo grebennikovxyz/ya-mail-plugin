@@ -3,7 +3,9 @@
 import json
 import secrets
 import time
+from collections import Counter
 from itertools import islice
+from uuid import UUID
 
 from filelock import FileLock, Timeout
 from pydantic import BaseModel, Field
@@ -18,7 +20,7 @@ class LabelApproval(BaseModel):
     apply_labels: bool = Field(title="Подтверждаю указанное изменение меток")
 
 
-def preview(client, acc, filters, add, remove, selected):
+def preview(client, acc, filters, add, remove, selected, *, single=False):
     change = mail.Changes(add_labels=add, remove_labels=remove)
     change.flags()
     items = folders.catalog(client, acc.email)
@@ -38,7 +40,7 @@ def preview(client, acc, filters, add, remove, selected):
         validity = client.select_folder(folder, readonly=True)[b"UIDVALIDITY"]
         matches = mail.matching_uids(client, acc, folder, validity, filters)
         ids = list(islice(matches, MAX_SELECTION - total + 1))
-        if not ids:
+        if not ids and not single:
             continue
         total += len(ids)
         if total > MAX_SELECTION:
@@ -52,9 +54,11 @@ def preview(client, acc, filters, add, remove, selected):
             samples.extend(
                 {"ref": m["ref"], "subject": m["Subject"][:150]} for m in examples
             )
-    key = secrets.token_hex(16) if total else None
+        folders.allow(acc.email, folder, client)
+    key = secrets.token_hex(16) if total or single else None
     now = int(time.time())
     payload = {
+        "single": single,
         "groups": groups,
         "connection": accounts.connection_id(acc),
         "add": add,
@@ -69,6 +73,15 @@ def preview(client, acc, filters, add, remove, selected):
                 "INSERT INTO label_plans(id,email,expires,payload) VALUES(?,?,?,?)",
                 (key, acc.email, now + 86400, json.dumps(payload, ensure_ascii=False)),
             )
+    if single:
+        return {
+            "job_id": str(UUID(key)),
+            "account": acc.email,
+            "folder": selected[0],
+            "label": add[0],
+            "total": total,
+            "examples": samples,
+        }
     return {
         "account": acc.email,
         "plan_id": key,
@@ -81,7 +94,7 @@ def preview(client, acc, filters, add, remove, selected):
     }
 
 
-def _load(acc, key):
+def _load(acc, key, single=False):
     with database() as db:
         row = db.execute(
             "SELECT * FROM label_plans WHERE id=? AND email=? AND expires>unixepoch()",
@@ -90,6 +103,8 @@ def _load(acc, key):
     if not row:
         raise Problem("Выборка отсутствует или устарела. Создайте новый просмотр.")
     plan = json.loads(row["payload"])
+    if plan.get("single", False) != single:
+        raise Problem("Выберите идентификатор соответствующего типа разметки.")
     if plan.get("connection") != accounts.connection_id(acc):
         raise Problem("Подключение изменилось. Создайте новую выборку.")
     return row, plan
@@ -105,24 +120,68 @@ def _scope(client, acc, plan):
         folders.allow(acc.email, folder, client)
 
 
-def status(acc, key, connect, after=0):
-    row, plan = _load(acc, key)
+def status(acc, key, connect, after=0, *, single=False):
+    if single and not 0 <= after <= 4294967295:
+        raise Problem("Укажите корректный UID начала страницы.")
+    _, plan = _load(acc, key, single)
     with connect(acc) as client:
         _scope(client, acc, plan)
+    accounts.connection_id(acc)
+    cursor = "uid" if single else "rowid"
     with database() as db:
-        counts = dict(
-            db.execute(
-                "SELECT state, COUNT(*) FROM label_deltas WHERE plan=? GROUP BY state",
-                (key,),
+        db.execute("BEGIN")
+        row = db.execute(
+            "SELECT * FROM label_plans WHERE id=? AND email=? AND expires>unixepoch()",
+            (key, acc.email),
+        ).fetchone()
+        if not row:
+            raise Problem("Выборка отсутствует или устарела. Создайте новый просмотр.")
+        plan = json.loads(row["payload"])
+        if single:
+            # The journal can contain a partial page before its position is committed.
+            states = dict(
+                db.execute("SELECT uid,state FROM label_deltas WHERE plan=?", (key,))
             )
-        )
+            counts = Counter(states.values())
+        else:
+            counts = dict(
+                db.execute(
+                    "SELECT state, COUNT(*) FROM label_deltas WHERE plan=? GROUP BY state",
+                    (key,),
+                )
+            )
         problems = db.execute(
-            """SELECT rowid,folder,validity,uid,flag,state FROM label_deltas WHERE plan=?
-               AND rowid>? AND state IN ('changed','missing','uncertain') ORDER BY rowid LIMIT 101""",
+            f"""SELECT rowid,folder,validity,uid,flag,state FROM label_deltas WHERE plan=?
+               AND {cursor}>? AND state IN ('changed','missing','uncertain') ORDER BY {cursor} LIMIT 101""",
             (key, after),
         ).fetchall()
     undo = plan.get("undo", False)
     remaining = counts.get("applied", 0) if undo else plan["total"] - row["position"]
+    if single:
+        folder, validity, uids = plan["groups"][0]
+        if "applied" in counts:
+            counts["added"] = counts.pop("applied")
+        # Existing markers are deliberately absent from the undo journal.
+        existing = sum(uid not in states for uid in uids[: row["position"]])
+        if existing > 0:
+            counts["existing"] = existing
+        pending = sum(uid not in states for uid in uids[row["position"] :])
+        if pending:
+            counts["cancelled" if undo else "pending"] = pending
+        return {
+            "job_id": str(UUID(key)),
+            "account": acc.email,
+            "folder": folder,
+            "validity": validity,
+            "label": plan["add"][0],
+            "undo": undo,
+            "remaining": remaining,
+            "counts": dict(counts),
+            "exceptions": [
+                {"uid": p["uid"], "state": p["state"]} for p in problems[:100]
+            ],
+            "next_after_uid": problems[99]["uid"] if len(problems) > 100 else None,
+        }
     return {
         "plan_id": key,
         "total": plan["total"],
@@ -146,9 +205,11 @@ def status(acc, key, connect, after=0):
     }
 
 
-async def apply(account, key, ctx, connect, *, undo=False):
+async def apply(account, key, ctx, connect, *, undo=False, single=False):
     acc = current(account, "organize")
-    row, plan = _load(acc, key)
+    row, plan = _load(acc, key, single)
+    if not plan["total"]:
+        return status(acc, key, connect, single=single)
     summary_position = row["position"]
     needs_approval = not plan.get("undo") and (undo or not row["confirmed"])
     if needs_approval:
@@ -174,7 +235,7 @@ async def apply(account, key, ctx, connect, *, undo=False):
     try:
         with lock():
             acc = current(account, "organize")
-            row, plan = _load(acc, key)
+            row, plan = _load(acc, key, single)
             if undo and not plan.get("undo"):
                 if row["position"] != summary_position:
                     raise Problem(
@@ -192,7 +253,7 @@ async def apply(account, key, ctx, connect, *, undo=False):
                     _undo(acc, key, connect)
             elif row["position"] < plan["total"]:
                 _process(acc, row, plan, connect)
-            return status(acc, key, connect)
+            return status(acc, key, connect, single=single)
     except Timeout:
         raise Problem("Выборка уже обрабатывается. Повторите позже.") from None
 
@@ -254,14 +315,19 @@ def _process(acc, row, plan, connect):
     ]
     with connect(acc) as client:
         allowed, remote, local = _snapshot(client, acc, refs)
-        if set(remote) != set(uids):
+        missing = set(uids) - remote.keys()
+        if not plan.get("single") and set(remote) != set(uids):
             raise Problem("Часть писем уже перемещена. Обновите подборку.")
+        if plan.get("single"):
+            missing.update(uid for uid in uids if r"\deleted" in remote.get(uid, ()))
         deltas = []
         by_uid = {uid: [] for uid in uids}
         for flag in add + remove:
             token = flag.lower()
             on_disk = token not in allowed and r"\*" not in allowed
             for uid in uids:
+                if uid in missing:
+                    continue
                 present = token in local[uid] or token in remote[uid]
                 if present != (flag in add):
                     by_uid[uid].append(flag)
@@ -272,6 +338,11 @@ def _process(acc, row, plan, connect):
         accounts.connection_id(acc)
         with database() as db:
             db.execute("BEGIN IMMEDIATE")
+            if missing:
+                db.executemany(
+                    "INSERT OR IGNORE INTO label_deltas VALUES(?,?,?,?,?,1,0,'missing')",
+                    [(key, folder, validity, uid, add[0]) for uid in missing],
+                )
             # Only confirmed differences belong to the plan. A lost STORE response
             # followed by an already-set flag must not grant the right to erase it.
             db.executemany(

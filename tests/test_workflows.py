@@ -5,6 +5,7 @@ import base64
 from email.message import EmailMessage
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
+from uuid import UUID
 
 import pytest
 from ya_mail import accounts, folders, mail, removal, server
@@ -24,6 +25,10 @@ def test_id_search_no_fetch_or_learning_and_senders(env):
     senders = server.list_sending_addresses()
     assert [s["email"] for s in senders["addresses"]] == [a.email]
     page = server.search_message_ids(a.email, mail.Filter(), limit=2)
+    assert server.search_email_ids(a.email, mail.Filter(), limit=2) == {
+        **page,
+        "count": 2,
+    }
     assert page["refs"] == [ref(a, 2).model_dump(), ref(a).model_dump()]
     tail = server.search_message_ids(
         a.email, mail.Filter(), before=mail.Ref(**page["next_before"])
@@ -166,6 +171,73 @@ def approve(yes=True):
             )
         )
     )
+
+
+def test_single_label_uses_frozen_uids_and_approval(env):
+    a, b = env
+    b.add()
+    b.add()
+    b.permanent = ()
+    server.modify_messages([ref(a)], mail.Changes(add_labels=["orders"]))
+    draft = server.preview_label(a.email, mail.Filter(), "orders")
+    job = UUID(draft["job_id"])
+    assert draft["total"] == len(draft["examples"]) == 2
+    b.add()
+    with pytest.raises(accounts.Problem):
+        asyncio.run(server.apply_label(a.email, job, approve(False)))
+    assert server.label_status(a.email, job)["remaining"] == 2
+    state = asyncio.run(server.apply_label(a.email, job, approve()))
+    assert state["counts"] == {"added": 1, "existing": 1}
+    assert state["job_id"] == str(job) and state["remaining"] == 0
+    assert server.count_messages(a.email, mail.Filter(label="orders"))["total"] == 2
+    with pytest.raises(accounts.Problem):
+        asyncio.run(server.apply_label(a.email, job, approve(False), undo=True))
+    undone = asyncio.run(server.apply_label(a.email, job, approve(), undo=True))
+    assert undone["undo"] and undone["counts"]["undone"] == 1
+    assert server.search_email_ids(a.email, mail.Filter(label="orders"))["refs"] == [
+        ref(a).model_dump()
+    ]
+    folders.update(a.email, "INBOX", "/", "blocked", None)
+    with pytest.raises(accounts.Problem):
+        server.label_status(a.email, job)
+
+
+def test_lost_single_label_response_counts_each_uid_once(env, monkeypatch):
+    a, b = env
+    b.add()
+    job = UUID(server.preview_label(a.email, mail.Filter(), "x")["job_id"])
+    original = b.add_flags
+
+    def lost(*args, **kwargs):
+        original(*args, **kwargs)
+        raise OSError("lost")
+
+    monkeypatch.setattr(b, "add_flags", lost)
+    with pytest.raises(OSError):
+        asyncio.run(server.apply_label(a.email, job, approve()))
+    assert server.label_status(a.email, job)["counts"] == {"uncertain": 1}
+    stopped = asyncio.run(server.apply_label(a.email, job, approve(), undo=True))
+    assert stopped["counts"] == {"uncertain": 1} and b"x" in b.flags[1]
+
+
+def test_label_exceptions_follow_uid_and_ignore_unrelated_plans(env):
+    a, b = env
+    b.add()
+    b.data["INBOX"].update(dict.fromkeys(range(2, 103), b.data["INBOX"][1]))
+    multiple = server.preview_bulk_labels(a.email, mail.Filter(), ["first", "second"])
+    with pytest.raises(accounts.Problem):
+        asyncio.run(server.apply_label(a.email, UUID(multiple["plan_id"]), approve()))
+    job = UUID(server.preview_label(a.email, mail.Filter(), "tag")["job_id"])
+    b.data["INBOX"].clear()
+    for _ in range(2):
+        state = asyncio.run(server.apply_label(a.email, job, approve()))
+    assert state["counts"] == {"missing": 102}
+    assert state["next_after_uid"] == 100
+    page = server.label_status(a.email, job, state["next_after_uid"])
+    assert [x["uid"] for x in page["exceptions"]] == [101, 102]
+    assert page["next_after_uid"] is None
+    empty = server.preview_label(a.email, mail.Filter(), "tag")
+    assert server.label_status(a.email, UUID(empty["job_id"]))["remaining"] == 0
 
 
 def test_bulk_frozen_across_three_folders_and_retry(env):

@@ -12,13 +12,12 @@ async def verify(folder):
 
     from mcp import ClientSession, StdioServerParameters
     from mcp.client.stdio import stdio_client
-
     from ya_mail.accounts import vault
 
     assert tkinter.Tcl().eval("info patchlevel")
     assert vault().priority > 0
     config = json.loads((folder / "mcp.json").read_bytes())
-    for key, entry in config["mcpServers"].items():
+    for entry in config["mcpServers"].values():
         command = (folder / entry["command"]).resolve()
         assert command == Path(sys.executable).resolve()
         # Exercise the packaged entry point with an empty store. A normal serve
@@ -32,6 +31,7 @@ async def verify(folder):
         params = StdioServerParameters(
             command=str(command),
             args=["-I", "-B", "-c", bootstrap, str(folder / "qa-data"), "serve"],
+            env={"LOCALAPPDATA": str(folder / "qa-data")},
         )
         async with stdio_client(params) as (r, w), ClientSession(r, w) as session:
             await session.initialize()
@@ -49,6 +49,13 @@ async def verify(folder):
                 "cancel_send",
                 "lazy_run",
                 "version_status",
+                "whats_new",
+                "search_email_ids",
+                "preview_label",
+                "apply_label",
+                "label_status",
+                "begin_plugin_connection",
+                "finish_plugin_connection",
                 "update_draft",
                 "lazy_confirm_trash",
                 "edit_queued_email",

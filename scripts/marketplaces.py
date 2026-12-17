@@ -9,6 +9,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 PLUGIN = Path("plugins/yandex-mail")
 MANIFESTS = (
+    Path("gemini-extension.json"),
     PLUGIN / "plugin.json",
     PLUGIN / "package.json",
     PLUGIN / "openclaw.plugin.json",

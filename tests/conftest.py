@@ -7,7 +7,6 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-
 from ya_mail import accounts, delivery, mail, server
 
 EMAIL = "qa@example.org"
@@ -16,6 +15,7 @@ EMAIL = "qa@example.org"
 @pytest.fixture(autouse=True)
 def local_database(tmp_path, monkeypatch):
     monkeypatch.setattr(accounts, "DATA", tmp_path)
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
     monkeypatch.setattr(delivery, "spawn", lambda job: None)
     monkeypatch.setattr(delivery, "mailbox", lambda acc: server.mailbox(acc))
 

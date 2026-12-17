@@ -23,6 +23,9 @@ jobs:
           fi
       - run: python -m pip install . pytest
       - run: python -m pytest -q
+      - name: Measure supported MCP versions and check legacy handshake
+        if: matrix.os == 'ubuntu-latest'
+        run: python scripts/check_mcp_protocol.py
       - name: Exercise the phone setup form in Chromium and WebKit
         if: matrix.os == 'ubuntu-latest'
         timeout-minutes: 8
@@ -101,15 +104,62 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          (cd dist && sha256sum *.whl *.zip *.tgz > SHA256SUMS.txt)
+          (cd dist && sha256sum *.whl *.zip *.tgz *.mcpb server.json > SHA256SUMS.txt)
           if gh release view "$GITHUB_REF_NAME" --json tagName > /dev/null 2>&1; then
             test "$(gh release view "$GITHUB_REF_NAME" --json isDraft,isPrerelease --jq '(.isDraft or .isPrerelease)')" = false
             gh release download "$GITHUB_REF_NAME" --dir published
             diff <(cd dist && ls -1) <(cd published && ls -1)
             (cd published && sha256sum --check --strict SHA256SUMS.txt)
           else
-            gh release create "$GITHUB_REF_NAME" dist/*.whl dist/*.zip dist/*.tgz dist/SHA256SUMS.txt --verify-tag --title "Ya-Ma $GITHUB_REF_NAME" --generate-notes
+            gh release create "$GITHUB_REF_NAME" dist/*.whl dist/*.zip dist/*.tgz dist/*.mcpb dist/server.json dist/SHA256SUMS.txt --verify-tag --title "Ya-Ma $GITHUB_REF_NAME" --generate-notes
           fi
+  registry:
+    needs: package
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && github.repository == 'grebennikovxyz/ya-mail-plugin'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Verify the published MCPB against the release and Registry metadata
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          asset="yandex-mail-$version.mcpb"
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --pattern "$asset" --pattern server.json --pattern SHA256SUMS.txt
+          test -s "$asset"
+          test -s server.json
+          sha256sum --check --strict --ignore-missing SHA256SUMS.txt
+          jq -e --arg version "$version" --arg sha "$(sha256sum "$asset" | cut -d' ' -f1)" \
+            --arg link "https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/$asset" \
+            '.version == $version and .name == "io.github.grebennikovxyz/ya-mail-plugin" and
+             (.packages | length) == 1 and .packages[0].identifier == $link and .packages[0].fileSha256 == $sha' server.json
+      - name: Publish the verified bundle to the official MCP Registry
+        run: |
+          url="https://registry.modelcontextprotocol.io/v0.1/servers/io.github.grebennikovxyz%2Fya-mail-plugin/versions/${GITHUB_REF_NAME#v}"
+          verify_listing() {
+            jq -e --slurpfile local server.json '
+              .server as $remote | $local[0] as $expected |
+              $remote.name == $expected.name and $remote.version == $expected.version and
+              $remote.repository.url == $expected.repository.url and
+              $remote.packages == $expected.packages' registry-response.json
+          }
+          code=$(curl -sSL --max-time 30 -o registry-response.json -w '%{http_code}' "$url")
+          case "$code" in
+            200) verify_listing; exit 0 ;;
+            404) ;;
+            *) echo "MCP Registry unavailable ($code)"; exit 1 ;;
+          esac
+          curl -fsSL https://github.com/modelcontextprotocol/registry/releases/download/v1.8.34/mcp-publisher_linux_amd64.tar.gz -o publisher.tar.gz
+          echo '30151c42b54148b753b35822aad96b3c408455adbd253a88a41acf94b00a8692  publisher.tar.gz' | sha256sum -c -
+          tar -xzf publisher.tar.gz mcp-publisher
+          ./mcp-publisher validate
+          ./mcp-publisher login github-oidc
+          ./mcp-publisher publish
+          curl -fsSL --max-time 30 --retry 4 --retry-all-errors "$url" -o registry-response.json
+          verify_listing
   marketplaces:
     needs: [verify, package]
     if: >-

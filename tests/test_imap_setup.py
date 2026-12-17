@@ -36,6 +36,23 @@ def seal(fragment, address, password, mode="read", settings=None):
     return f"YM2.{ticket}.{pairing.encode(wrapped)}.{pairing.encode(nonce + encrypted)}"
 
 
+def test_plugin_pairing_uses_ya_ma_codes_and_never_echoes_password(monkeypatch):
+    vault = Vault()
+    monkeypatch.setattr(accounts, "vault", lambda: vault)
+    monkeypatch.setattr(transport, "IMAPClient", MagicMock())
+    session = server.begin_plugin_connection()
+    assert (
+        session["status"] == "key_required"
+        and session["next_tool"] == "finish_plugin_connection"
+    )
+    assert session["url"].startswith(pairing.FORM + "#imap.")
+    bad = server.finish_plugin_connection("wrong-password")
+    assert bad["status"] == "connection_failed" and "wrong-password" not in str(bad)
+    code = seal(urlsplit(session["url"]).fragment, "qa@example.org", "fixture")
+    assert server.finish_plugin_connection(code)["status"] == "connected"
+    assert server.finish_plugin_connection(code)["status"] == "connection_failed"
+
+
 def test_imap_open_from_chat_without_sharing_password_or_address(monkeypatch):
     vault = Vault()
     monkeypatch.setattr(accounts, "vault", lambda: vault)

@@ -241,3 +241,78 @@ def test_disable_and_stable_release_only(monkeypatch):
         assert updates.state(db)["latest"] is None
     assert not updates.numbers("1.5.0-rc.2")
     assert not updates.numbers("v9.0.0/elsewhere")
+
+
+def test_author_card_only_for_installed_updates_once_per_seven_days(monkeypatch):
+    clock = 1_800_000_000
+    monkeypatch.setattr(updates, "fetch", lambda: "2.0.0")
+    monkeypatch.setattr(updates.time, "time", lambda: clock)
+    monkeypatch.setattr(server, "interactive", True)
+
+    def start(version):
+        monkeypatch.setattr(catalog, "installed", lambda: version)
+        updates.record_installation(False)
+
+    start("1.0.0")
+    assert "author_note" not in server.list_accounts()
+    start("1.0.1")
+    assert "author_note" not in updates.status(scheduled=True)
+    assert "author_note" not in server.list_accounts()
+    assert "author_note" not in server.version_status()
+    monkeypatch.setattr(server, "interactive", False)
+    assert "author_note" not in server.list_accounts(direct_question=True)
+    assert "author_note" not in server.version_status(direct_question=True)
+    monkeypatch.setattr(server, "interactive", True)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as executor:
+        reports = list(
+            executor.map(lambda _: server.list_accounts(direct_question=True), range(4))
+        )
+    (note,) = [report["author_note"] for report in reports if "author_note" in report]
+    assert "Антон Гребенников" in note and "https://boosty.to/grebennikov.xyz" in note
+    assert "author_note" not in server.check_plugin_updates(False, direct_question=True)
+    start("1.0.2")
+    start("1.0.3")
+    clock += 7 * 86400 - 1
+    assert "author_note" not in server.version_status(direct_question=True)
+    clock += 1
+    assert "1.0.3" in server.version_status(direct_question=True)["author_note"]
+    clock += 7 * 86400
+    start("1.0.1")
+    start("1.0.3")
+    assert "author_note" not in server.list_accounts(direct_question=True)
+
+
+def test_author_card_legacy_upgrade_and_local_opt_out(monkeypatch, capsys):
+    monkeypatch.setattr(catalog, "installed", lambda: "0.8.0")
+    catalog.record_launch(False)
+    updates.record_installation(True)
+    monkeypatch.setattr(server, "interactive", True)
+    assert "author_note" in server.check_plugin_updates(False, direct_question=True)
+    monkeypatch.setattr(sys, "argv", ["ya-mail", "updates", "--no-author"])
+    cli.main()
+    report = json.loads(capsys.readouterr().out)
+    assert report["author_reminders"] is False and report["automatic_check"]
+    monkeypatch.setattr(catalog, "installed", lambda: "0.9.0")
+    updates.record_installation(True)
+    assert "author_note" not in server.list_accounts(direct_question=True)
+    monkeypatch.setattr(sys, "argv", ["ya-mail", "updates", "--author"])
+    cli.main()
+    assert json.loads(capsys.readouterr().out)["author_reminders"] is True
+
+
+def test_whats_new_only_claims_pending_note_on_direct_question(monkeypatch, capsys):
+    monkeypatch.setattr(catalog, "installed", lambda: "0.8.0")
+    catalog.record_launch(False)
+    updates.record_installation(True)
+    monkeypatch.setattr(server, "interactive", True)
+    monkeypatch.setattr(sys, "argv", ["ya-mail", "updates", "--off"])
+    cli.main()
+    capsys.readouterr()
+    monkeypatch.setattr(sys, "argv", ["ya-mail", "updates"])
+    cli.main()
+    assert "author_note" not in json.loads(capsys.readouterr().out)
+    assert "author_note" not in server.whats_new()
+    result = server.whats_new(direct_question=True)
+    assert result["installed"] == "0.8.0" and result["changes"]
+    assert "boosty.to/grebennikov.xyz" in result["author_note"]
+    assert "author_note" not in server.list_accounts(direct_question=True)

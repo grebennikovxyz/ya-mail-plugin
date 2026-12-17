@@ -98,7 +98,7 @@ def test_manifest_stdio_handshake(tmp_path):
         "mcpServers"
     ][server_name]
     assert config == {"type": "stdio", "command": "ya-mail", "args": ["serve"]}
-    env = {**os.environ, "PYTHONUTF8": "1"}
+    env = {**os.environ, "PYTHONUTF8": "1", "LOCALAPPDATA": str(tmp_path)}
     # Windows platformdirs can use Known Folder APIs rather than LOCALAPPDATA.
     # Isolate the test store directly so CI never queries an actual user vault.
     bootstrap = "from pathlib import Path; import ya_mail.accounts as a; a.DATA=Path(__import__('sys').argv.pop(1)); import ya_mail.updates as u; u.start=lambda:None; from ya_mail.cli import main; main()"
@@ -118,6 +118,13 @@ def test_manifest_stdio_handshake(tmp_path):
             by_name = {t.name: t for t in tools}
             assert {
                 "begin_imap_connection",
+                "begin_plugin_connection",
+                "finish_plugin_connection",
+                "search_email_ids",
+                "preview_label",
+                "label_status",
+                "whats_new",
+                "apply_label",
                 "read_message",
                 "modify_messages",
                 "send_draft",

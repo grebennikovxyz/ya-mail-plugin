@@ -68,22 +68,40 @@ from .plugin_catalog import catalog
 
 mcp.tool()(catalog.confirm_installation)
 
+# Enabled by the full local stdio entry point only. HTTP/n8n and scheduled
+# tools must neither show nor consume the owner's notification.
+interactive = False
+
+
+def _with_author_note(result, direct_question):
+    if interactive and direct_question:
+        from .updates import author_fields
+
+        result.update(author_fields())
+    return result
+
 
 @mcp.tool()
 def check_plugin_updates(
-    refresh: bool = True, channel: str = "", automatic: bool | None = None
+    refresh: bool = True,
+    channel: str = "",
+    automatic: bool | None = None,
+    direct_question: bool = False,
 ) -> dict:
-    """Check versions in the publication channels and configure background checks."""
+    """Check release channels. Use direct_question=true only for a live question about the plugin version."""
     from .updates import status
 
-    return status(
-        refresh=refresh, channel=channel, automatic=automatic, all_channels=True
+    return _with_author_note(
+        status(
+            refresh=refresh, channel=channel, automatic=automatic, all_channels=True
+        ),
+        direct_question,
     )
 
 
 @mcp.tool(annotations=READ)
-def list_accounts() -> dict:
-    """List connected addresses and modes. Use begin_mailbox_connection for Yandex or begin_imap_connection for a custom server."""
+def list_accounts(direct_question: bool = False) -> dict:
+    """List connected addresses and modes. Use direct_question=true only for a live user request to list mailboxes, never for scheduled or internal checks."""
     from .updates import notice
 
     result = {
@@ -99,7 +117,7 @@ def list_accounts() -> dict:
         update = notice()
     if update:
         result["plugin_update"] = update
-    return result
+    return _with_author_note(result, direct_question)
 
 
 @mcp.tool(annotations=READ)
@@ -172,7 +190,12 @@ def begin_imap_connection(account: str = "", same_device: bool = False) -> dict:
 
 @mcp.tool(annotations=LOCAL)
 def finish_mailbox_connection(
-    envelope: Annotated[str, Field(pattern=r"^YM[12]\.[0-9a-f]{32}\.[A-Za-z0-9_-]{512}(\.[A-Za-z0-9_-]{40,8192})?$")],
+    envelope: Annotated[
+        str,
+        Field(
+            pattern=r"^YM[12]\.[0-9a-f]{32}\.[A-Za-z0-9_-]{512}(\.[A-Za-z0-9_-]{40,8192})?$"
+        ),
+    ],
 ) -> dict:
     """Redeem the owner's sealed YM1 (Yandex) or YM2 (custom IMAP) code once. Never accept plaintext credentials."""
     from .pairing import finish
@@ -180,12 +203,56 @@ def finish_mailbox_connection(
     return finish(envelope)
 
 
-@mcp.tool(annotations=READ)
-def version_status(refresh: bool = False) -> dict:
-    """Show the installed version and compare the installation channel, using GitHub for legacy installs."""
+@mcp.tool(annotations=LOCAL)
+def begin_plugin_connection() -> dict:
+    """Start a private Ya-Ma wizard without an address. Yandex settings are locked by default."""
+    try:
+        form = begin_imap_connection()
+    except Problem as exc:
+        return {"status": "connection_failed", "next": str(exc)}
+    except Exception:  # noqa: BLE001 - keep private browser and provider errors out of chat
+        return {"status": "connection_failed", "next": "Проверьте доступ к хранилищу."}
+    if form.get("next_tool") == "finish_mailbox_connection":
+        form.update(next_tool="finish_plugin_connection", next=form["instructions"])
+    return {**form, "status": "key_required", "guide": catalog.guide}
+
+
+@mcp.tool(annotations=LOCAL)
+def finish_plugin_connection(code: str) -> dict:
+    """Redeem the sealed Ya-Ma code from the private wizard once. Never provide plaintext."""
+    try:
+        return {"status": "connected", **finish_mailbox_connection(code)}
+    except Problem as exc:
+        return {"status": "connection_failed", "next": str(exc)}
+    except Exception:  # noqa: BLE001 - never echo an envelope or backend credentials
+        return {
+            "status": "connection_failed",
+            "next": "Проверьте код и хранилище Ya-Ma.",
+        }
+
+
+@mcp.tool(annotations=LOCAL)
+def whats_new(direct_question: bool = False) -> dict:
+    """Show local release notes. Use direct_question=true only when the user directly asks what changed."""
     from . import updates
 
-    return updates.status(refresh=refresh)
+    version = updates.installed()
+    return _with_author_note(
+        {
+            "installed": version,
+            "changes": updates.CHANGES.get(version, []),
+            "release_url": updates.RELEASES,
+        },
+        direct_question,
+    )
+
+
+@mcp.tool(annotations=READ)
+def version_status(refresh: bool = False, direct_question: bool = False) -> dict:
+    """Compare installed and available versions. Use direct_question=true only for a live question about the plugin version."""
+    from . import updates
+
+    return _with_author_note(updates.status(refresh=refresh), direct_question)
 
 
 @mcp.tool(annotations=READ)
@@ -353,6 +420,20 @@ def search_message_ids(
     }
 
 
+@mcp.tool(annotations=READ)
+def search_email_ids(
+    account: Short,
+    filters: Filter,
+    folder: Short | None = None,
+    limit: PageSize = 100,
+    before: Ref | None = None,
+    include_archive: bool = False,
+) -> dict:
+    """Return mailbox references, the count on this page and next_before without previews."""
+    page = search_message_ids(account, filters, folder, limit, before, include_archive)
+    return {**page, "count": len(page["refs"])}
+
+
 def _search(account, filters, folder, limit, before, ids_only, include_archive):
     acc = current(account)
     with mailbox(acc) as client:
@@ -473,7 +554,7 @@ def read_thread(
 def read_threads(
     refs: Annotated[list[Ref], Field(min_length=1, max_length=15)],
     include_sent: bool = False,
-    limit: Annotated[int, Field(ge=1, le=10)] = 5,
+    limit: PageSize = 5,
     include_archive: bool = False,
 ) -> dict:
     """Read up to fifteen thread previews in one mailbox. Include Sent and Archive only on request. Continue each complete index with read_thread."""
@@ -667,6 +748,34 @@ def set_label_color(
                 (acc.email, name, color),
             )
     return {"account": acc.email, "label": name, "color": color, "scope": "local"}
+
+
+@mcp.tool(annotations=NONDESTRUCTIVE_WRITE)
+def preview_label(
+    account: Short, filters: Filter, label: Short, folder: Short = "INBOX"
+) -> dict:
+    """Freeze a single label addition for up to 5000 matches in one folder for 24 hours."""
+    acc = current(account, "organize")
+    with mailbox(acc) as client:
+        return bulk.preview(client, acc, filters, [label], [], [folder], single=True)
+
+
+@mcp.tool(annotations=WRITE)
+async def apply_label(
+    account: Short, job_id: UUID, ctx: Context, undo: bool = False
+) -> dict:
+    """Apply one approved page or undo verified changes from preview_label. Repeat until remaining is zero."""
+    return await bulk.apply(account, job_id.hex, ctx, mailbox, undo=undo, single=True)
+
+
+@mcp.tool(annotations=READ)
+def label_status(
+    account: Short, job_id: UUID, after_uid: Annotated[int, Field(ge=0)] = 0
+) -> dict:
+    """Show progress and exceptions for one label job. Continue with next_after_uid."""
+    return bulk.status(
+        current(account, "organize"), job_id.hex, mailbox, after_uid, single=True
+    )
 
 
 @mcp.tool(annotations=NONDESTRUCTIVE_WRITE)

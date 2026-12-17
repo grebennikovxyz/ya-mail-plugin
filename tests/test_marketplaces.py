@@ -22,6 +22,13 @@ def test_single_version_bump_and_release_checks(tmp_path, monkeypatch):
         (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(root / path, tmp_path / path)
     m.sync(tmp_path, new_version="7.2.4")
+    gemini = json.loads((tmp_path / "gemini-extension.json").read_bytes())
+    assert gemini["version"] == "7.2.4"
+    assert gemini["mcpServers"]["yandex-mail"] == {
+        "command": "node",
+        "args": ["${extensionPath}/plugins/yandex-mail/launch.mjs", "serve"],
+    }
+    assert (root / "plugins/yandex-mail/launch.mjs").is_file()
     assert m.sync(tmp_path, tag="v7.2.4") == "7.2.4"
     with pytest.raises(ValueError, match="Tag"):
         m.sync(tmp_path, tag="v7.2.5")

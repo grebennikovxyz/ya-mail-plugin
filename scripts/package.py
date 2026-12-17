@@ -1,4 +1,4 @@
-"""Build a portable manifest archive or a self-contained Windows x64 plugin."""
+"""Build the portable plugin, MCP bundle and registry entry, plus Windows on request."""
 
 import argparse
 import hashlib
@@ -7,7 +7,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from zipfile import ZIP_DEFLATED, ZipFile
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 from marketplaces import sync
 
@@ -30,6 +30,73 @@ FILES = [
 def backend_files():
     backend = PLUGIN / "backend"
     return [backend / "pyproject.toml", *sorted((backend / "ya_mail").glob("*.py"))]
+
+
+def mcpb_package():
+    """Publishable extension and Registry metadata bound to these exact bytes."""
+    repository = "https://github.com/grebennikovxyz/ya-mail-plugin"
+    homepage = "https://plugins.grebennikov.xyz/ya-ma/"
+    description = "Search, read, draft and send mail with Yandex Mail or other IMAP and SMTP accounts."
+    manifest = {
+        "manifest_version": "0.3",
+        "name": "yandex-mail",
+        "display_name": "Ya-Ma",
+        "version": VERSION,
+        "description": description,
+        "author": {"name": "Антон Гребенников"},
+        "repository": {"type": "git", "url": repository},
+        "homepage": homepage,
+        "icon": "assets/ya-ma.png",
+        "license": "Apache-2.0",
+        "tools_generated": True,
+        "server": {
+            "type": "node",
+            "entry_point": "launch.mjs",
+            "mcp_config": {
+                "command": "node",
+                "args": ["${__dirname}/launch.mjs", "serve"],
+            },
+        },
+    }
+    path = DIST / f"yandex-mail-{VERSION}.mcpb"
+    with ZipFile(path, "w") as archive:
+        # Fixed timestamps keep the Registry checksum stable on a repeated build.
+        archive.writestr(
+            ZipInfo("manifest.json"),
+            json.dumps(manifest, ensure_ascii=False, indent=2),
+            ZIP_DEFLATED,
+        )
+        for source in (
+            PLUGIN / "launch.mjs",
+            PLUGIN / manifest["icon"],
+            *backend_files(),
+        ):
+            name = source.relative_to(PLUGIN).as_posix()
+            archive.writestr(ZipInfo(name), source.read_bytes(), ZIP_DEFLATED)
+        for name in ("LICENSE", "NOTICE"):
+            archive.writestr(ZipInfo(name), (ROOT / name).read_bytes(), ZIP_DEFLATED)
+
+    server = {
+        "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+        "name": "io.github.grebennikovxyz/ya-mail-plugin",
+        "title": "Ya-Ma",
+        "description": description,
+        "repository": {"url": repository, "source": "github"},
+        "websiteUrl": homepage,
+        "version": VERSION,
+        "packages": [
+            {
+                "registryType": "mcpb",
+                "identifier": f"{repository}/releases/download/v{VERSION}/{path.name}",
+                "fileSha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+                "transport": {"type": "stdio"},
+            }
+        ],
+    }
+    (DIST / "server.json").write_text(
+        json.dumps(server, indent=2) + "\n", encoding="utf-8", newline="\n"
+    )
+    print(path.name)
 
 
 def runtime_files(archive, runtime, packages):
@@ -110,6 +177,7 @@ def package(runtime=None):
                 for source in backend_files():
                     archive.write(source, source.relative_to(PLUGIN).as_posix())
             readme = (ROOT / "README.md").read_text(encoding="utf-8")
+            archive.write(ROOT / "docs/clients.md", "docs/clients.md")
             archive.writestr(
                 "README.md", readme.replace("plugins/yandex-mail/assets/", "assets/")
             )
@@ -147,7 +215,9 @@ def clawhub_package():
         ):
             archive.add(PLUGIN / name, arcname="package/" + name, recursive=False)
         for source in backend_files():
-            archive.add(source, arcname="package/" + source.relative_to(PLUGIN).as_posix())
+            archive.add(
+                source, arcname="package/" + source.relative_to(PLUGIN).as_posix()
+            )
         for name in ("LICENSE", "NOTICE", "README.md"):
             archive.add(ROOT / name, arcname="package/" + name, recursive=False)
     return path
@@ -159,11 +229,15 @@ if __name__ == "__main__":
     args = parser.parse_args()
     package()
     clawhub_package()
+    mcpb_package()
     if args.windows_runtime:
         package(args.windows_runtime.resolve())
     with (DIST / "SHA256SUMS.txt").open("w", encoding="utf-8", newline="\n") as sums:
         for path in sorted(DIST.iterdir()):
-            if VERSION in path.name and path.suffix in {".zip", ".whl", ".tgz"}:
+            if path.name == "server.json" or (
+                VERSION in path.name
+                and path.suffix in {".zip", ".whl", ".tgz", ".mcpb"}
+            ):
                 with path.open("rb") as f:
                     sums.write(
                         f"{hashlib.file_digest(f, 'sha256').hexdigest()}  {path.name}\n"

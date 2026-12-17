@@ -26,12 +26,15 @@ def parameter(name, schema, required):
 async def export():
     data = {}
     for tool in await mcp.list_tools():
+        if tool.name == "whats_new":
+            continue  # Release notes are only for interactive clients.
         schema = tool.inputSchema
         data[tool.name] = {
             "description": tool.description.split("\n")[0],
             "fields": [
                 parameter(name, field, name in schema.get("required", []))
                 for name, field in schema["properties"].items()
+                if name != "direct_question"
             ],
         }
     return data

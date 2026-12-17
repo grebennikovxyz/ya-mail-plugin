@@ -7,6 +7,7 @@ import tarfile
 import tempfile
 from datetime import timedelta
 from pathlib import Path
+from zipfile import ZipFile
 
 from marketplaces import PLUGIN, ROOT, sync
 from mcp import ClientSession, StdioServerParameters
@@ -15,6 +16,10 @@ from mcp.client.stdio import stdio_client
 
 async def check(root, entry, env):
     script = entry["args"][0].replace("${CLAUDE_PLUGIN_ROOT}", str(root))
+    script = script.replace("${__dirname}", str(root)).replace(
+        "${extensionPath}", str(root)
+    )
+    assert entry["command"] == "node" and entry["args"][1:] == ["serve"]
     params = StdioServerParameters(
         command=shutil.which("node"), args=[str(root / script), "serve"], env=env
     )
@@ -27,6 +32,13 @@ async def check(root, entry, env):
         assert {
             "begin_mailbox_connection",
             "begin_imap_connection",
+            "begin_plugin_connection",
+            "whats_new",
+            "finish_plugin_connection",
+            "search_email_ids",
+            "preview_label",
+            "label_status",
+            "apply_label",
             "finish_mailbox_connection",
             "list_accounts",
             "collector_setup",
@@ -70,9 +82,17 @@ async def main():
         entry = json.loads((native / "openclaw.plugin.json").read_bytes())[
             "mcpServers"
         ]["yandex-mail"]
-        await check(native, entry, {**env, "UV_OFFLINE": "true"})
+        offline = {**env, "UV_OFFLINE": "true"}
+        await check(native, entry, offline)
+        gemini = json.loads((ROOT / "gemini-extension.json").read_bytes())
+        await check(ROOT, gemini["mcpServers"]["yandex-mail"], offline)
+        extension = folder / "extension"
+        with ZipFile(ROOT / "dist" / f"yandex-mail-{version}.mcpb") as archive:
+            archive.extractall(extension)
+            manifest = json.loads(archive.read("manifest.json"))
+        await check(extension, manifest["server"]["mcp_config"], offline)
         print(
-            "Both OpenClaw manifests returned the mailbox tools with an isolated home."
+            "OpenClaw, Gemini CLI and MCPB launchers returned the mailbox tools with an isolated home."
         )
 
 

@@ -4,6 +4,7 @@ import re
 import sqlite3
 import threading
 import time
+from contextlib import closing
 from datetime import UTC, datetime
 
 import httpx
@@ -14,6 +15,80 @@ from .plugin_catalog import catalog, channels_differ
 RELEASES = "https://github.com/grebennikovxyz/ya-mail-plugin/releases"
 LATEST = "https://api.github.com/repos/grebennikovxyz/ya-mail-plugin/releases/latest"
 INTERVAL = 86400
+AUTHOR_INTERVAL = 7 * 86400
+CHANGES = {
+    "0.8.0": [
+        "Добавлены настройки MCP для 14 клиентов и расширение Gemini CLI.",
+        "Список писем для метки можно просмотреть, применить по частям и отменить.",
+        "Добавлены сведения об установленном обновлении и сборка MCPB.",
+    ],
+}
+
+
+def record_installation(prior_state):
+    """Observe the local version on launch, never a version advertised by a registry."""
+    current = installed()
+    if not numbers(current):
+        return
+    try:
+        with closing(catalog.database()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("""CREATE TABLE IF NOT EXISTS author_reminder(
+                id INTEGER PRIMARY KEY CHECK(id=1), version TEXT NOT NULL,
+                pending INTEGER NOT NULL, shown INTEGER, enabled INTEGER NOT NULL DEFAULT 1)""")
+            previous = db.execute("SELECT version FROM author_reminder").fetchone()
+            if not previous:
+                # Before 0.8.0 an existing installation stored only its first-launch marker.
+                legacy = (
+                    prior_state
+                    and db.execute(
+                        "SELECT 1 FROM preferences WHERE name='first_launch'"
+                    ).fetchone()
+                    is not None
+                )
+                db.execute(
+                    "INSERT INTO author_reminder(id,version,pending) VALUES(1,?,?)",
+                    (current, int(legacy)),
+                )
+            elif numbers(current) > numbers(previous[0]):
+                db.execute(
+                    "UPDATE author_reminder SET version=?,pending=enabled", (current,)
+                )
+    except (OSError, sqlite3.Error):
+        pass  # Optional notifications must never block mail access.
+
+
+def author_fields(*, enabled=None):
+    """Claim one pending note across local interactive clients, including after restarts."""
+    now = int(time.time())
+    try:
+        with closing(catalog.database()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            if enabled is not None:
+                db.execute(
+                    "UPDATE author_reminder SET enabled=?,pending=CASE WHEN ? THEN pending ELSE 0 END",
+                    (enabled, enabled),
+                )
+                return {"author_reminders": enabled}
+            row = db.execute(
+                """UPDATE author_reminder SET pending=0,shown=?
+                   WHERE version=? AND enabled=1 AND pending=1 AND (shown IS NULL OR shown<=?)
+                   RETURNING version""",
+                (now, installed(), now - AUTHOR_INTERVAL),
+            ).fetchone()
+            if row:
+                return {
+                    "author_note": (
+                        f"Ya-Ma обновлён до {row[0]}. Автор — Антон Гребенников. "
+                        "Другие плагины на Boosty — https://boosty.to/grebennikov.xyz"
+                    )
+                }
+    except (OSError, sqlite3.Error):
+        if enabled is not None:
+            from .accounts import Problem
+
+            raise Problem("Не удалось сохранить настройку напоминаний.") from None
+    return {}
 
 
 def installed():

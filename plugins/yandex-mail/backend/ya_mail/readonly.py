@@ -30,6 +30,7 @@ TOOLS = (
     server.list_labels,
     server.count_messages,
     server.search_message_ids,
+    server.search_email_ids,
     server.search_messages,
     server.read_message,
     server.read_messages,

@@ -26,6 +26,12 @@ function context(items, toolReply, url = 'https://gateway.example/mcp', tolerate
   };
 }
 test('n8n package registers its node, credentials and all operations', () => {
+  const catalog = require('../nodes/YaMa/catalog.json');
+  for (const name of ['preview_label', 'apply_label', 'label_status', 'search_email_ids']) {
+    assert.ok(catalog[name]);
+  }
+  assert.equal(catalog.whats_new, undefined);
+  assert.ok(Object.values(catalog).every((tool) => tool.fields.every((field) => field.name !== 'direct_question')));
   const pkg = require('../package.json');
   assert.equal(require('../' + pkg.n8n.nodes[0]).YaMa, YaMa);
   assert.equal(require('../' + pkg.n8n.credentials[0]).YaMaApi, YaMaApi);

@@ -1,7 +1,8 @@
 import argparse
 import json
+import sys
 
-from . import lazy_cli, wizard
+from . import clients, lazy_cli, wizard
 from .accounts import Problem, forget, profiles, retry_vault_cleanup
 
 
@@ -19,12 +20,27 @@ def main():
     cli = argparse.ArgumentParser(prog="ya-mail", description="Ya-Ma для Codex")
     actions = cli.add_subparsers(dest="action", required=True)
     lazy_cli.register(actions)
+    clients.register(actions)
     updates = actions.add_parser("updates", help="Проверка опубликованной версии Ya-Ma")
     setting = updates.add_mutually_exclusive_group()
     for flag in ("on", "off", "check"):
         setting.add_argument(
             "--" + flag, dest="update_mode", action="store_const", const=flag
         )
+    setting.add_argument(
+        "--no-author",
+        dest="author",
+        action="store_false",
+        default=None,
+        help="Отключить напоминание об авторе после обновлений",
+    )
+    setting.add_argument(
+        "--author",
+        dest="author",
+        action="store_true",
+        default=None,
+        help="Включить напоминание об авторе после обновлений",
+    )
     setup = actions.add_parser("connect", help="Мастер подключения")
     setup.add_argument(
         "--imap", action="store_true", help="Свой сервер IMAP и обычный пароль ящика"
@@ -76,25 +92,34 @@ def main():
     )
     logout.add_argument("account")
     args = cli.parse_args()
+    if args.action == "client-config":
+        clients.dispatch(args)
+        return
     if args.action == "serve-read":
         from .readonly import mcp
 
         mcp.run()
         return
+    from . import updates as releases
     from .accounts import DATA
     from .plugin_catalog import catalog
 
-    # Only a local new/upgrade marker. No event or visit ID until explicit opt-in.
-    catalog.record_launch((DATA / "mail.sqlite3").exists())
+    prior_state = (DATA / "mail.sqlite3").exists()
+    releases.record_installation(prior_state)
+    catalog.record_launch(prior_state)
     try:
         if args.action == "updates":
-            from . import updates as releases
-
             value = releases.status(
                 refresh=args.update_mode == "check",
                 automatic={"on": True, "off": False}.get(args.update_mode),
-                scheduled=args.update_mode is None,
+                scheduled=args.update_mode is None and args.author is None,
             )
+            if args.author is not None or (
+                args.update_mode not in ("on", "off")
+                and sys.stdin.isatty()
+                and sys.stdout.isatty()
+            ):
+                value.update(releases.author_fields(enabled=args.author))
             print(json.dumps(value, ensure_ascii=False, indent=2))
         elif args.action == "cleanup-keys":
             print(json.dumps({"cleanup_pending": retry_vault_cleanup()}))
@@ -113,10 +138,14 @@ def main():
                     rule_id=args.rule_id,
                 )
             else:
-                from .server import mcp
+                from . import server
 
                 start_background()
-                mcp.run()
+                server.interactive = True
+                try:
+                    server.mcp.run()
+                finally:
+                    server.interactive = False
         elif args.action == "deliver":
             from .delivery import run
 
