@@ -243,6 +243,21 @@ def test_disable_and_stable_release_only(monkeypatch):
     assert not updates.numbers("v9.0.0/elsewhere")
 
 
+@pytest.mark.parametrize("version", ["0.8.0", "1.2.3"])
+def test_author_note_uses_installed_version_and_boosty_link(monkeypatch, version):
+    monkeypatch.setattr(server, "interactive", True)
+    monkeypatch.setattr(catalog, "installed", lambda: "0.7.3")
+    updates.record_installation(False)
+    monkeypatch.setattr(catalog, "installed", lambda: version)
+    updates.record_installation(True)
+
+    assert server.version_status(direct_question=True)["author_note"] == (
+        f"Почтовый плагин Ya-Ma (Yandex Mail) обновлён до {version}. "
+        "Автор — Антон Гребенников. Другие плагины на "
+        "[Boosty](https://boosty.to/grebennikov.xyz)."
+    )
+
+
 def test_author_card_only_for_installed_updates_once_per_seven_days(monkeypatch):
     clock = 1_800_000_000
     monkeypatch.setattr(updates, "fetch", lambda: "2.0.0")

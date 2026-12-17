@@ -79,8 +79,9 @@ def author_fields(*, enabled=None):
             if row:
                 return {
                     "author_note": (
-                        f"Ya-Ma обновлён до {row[0]}. Автор — Антон Гребенников. "
-                        "Другие плагины на Boosty — https://boosty.to/grebennikov.xyz"
+                        f"Почтовый плагин Ya-Ma (Yandex Mail) обновлён до {row[0]}. "
+                        "Автор — Антон Гребенников. Другие плагины на "
+                        "[Boosty](https://boosty.to/grebennikov.xyz)."
                     )
                 }
     except (OSError, sqlite3.Error):
