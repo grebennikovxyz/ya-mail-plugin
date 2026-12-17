@@ -71,8 +71,8 @@ jobs:
   package:
     if: >-
       github.repository == 'grebennikovxyz/ya-mail-plugin' &&
-      ((github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) ||
-       (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')))
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     needs: verify
     runs-on: windows-latest
     concurrency:
@@ -136,6 +136,11 @@ jobs:
           (cd dist && sha256sum *.whl *.zip *.tgz *.mcpb server.json > SHA256SUMS.txt)
           # Recheck after the Windows build. Never move or overwrite a tag.
           test "$(python scripts/release.py | tr -d '\r')" = publish
+          existing=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name' | tr -d '\r')
+          if grep -Fxq "$TAG" <<< "$existing"; then
+            echo "::error::A draft or release already exists for $TAG. Review it before retrying."
+            exit 1
+          fi
           if ! git show-ref --verify --quiet "refs/tags/$TAG"; then
             git push origin "$GITHUB_SHA:refs/tags/$TAG"
           fi
