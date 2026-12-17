@@ -32,7 +32,7 @@ jobs:
         run: |
           python -m pip install playwright
           python -m playwright install --with-deps chromium webkit
-          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+          if [[ "$GITHUB_REF_TYPE" == tag || "$GITHUB_REF" == refs/heads/main ]]; then
             python scripts/check_mobile.py --public
           else
             python scripts/check_mobile.py
@@ -69,9 +69,17 @@ jobs:
           name: integrations
           path: dist/*.tgz
   package:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    if: >-
+      github.repository == 'grebennikovxyz/ya-mail-plugin' &&
+      ((github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) ||
+       (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')))
     needs: verify
     runs-on: windows-latest
+    concurrency:
+      group: ya-ma-release
+      cancel-in-progress: false
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
     permissions:
       contents: write
     steps:
@@ -84,9 +92,27 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - run: python -m pip install uv
-      - run: uv build --wheel
+      - name: Select a new stable version or retry the published catalogs
+        id: release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          action=$(python scripts/release.py | tr -d '\r')
+          if [[ "$action" == skip ]]; then
+            echo "A newer commit is already on main. Skipping this run."
+            exit 0
+          fi
+          tag="v$(python scripts/marketplaces.py | tr -d '\r')"
+          echo "Release decision for $tag: $action"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "action=$action" >> "$GITHUB_OUTPUT"
+      - if: steps.release.outputs.action == 'publish'
+        run: python -m pip install uv
+      - if: steps.release.outputs.action == 'publish'
+        run: uv build --wheel
       - name: Build standalone plugin and verify the extracted runtime
+        if: steps.release.outputs.action == 'publish'
         shell: pwsh
         run: |
           uv python install cpython-3.13-windows-x86_64-none --install-dir .cache/runtime --no-bin --no-registry
@@ -96,26 +122,44 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python scripts/check_windows_package.py
       - uses: actions/download-artifact@v4
+        if: steps.release.outputs.action == 'publish'
         with:
           name: integrations
           path: dist
       - name: Attach packages to release
+        if: steps.release.outputs.action == 'publish'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.release.outputs.tag }}
         run: |
           (cd dist && sha256sum *.whl *.zip *.tgz *.mcpb server.json > SHA256SUMS.txt)
-          if gh release view "$GITHUB_REF_NAME" --json tagName > /dev/null 2>&1; then
-            test "$(gh release view "$GITHUB_REF_NAME" --json isDraft,isPrerelease --jq '(.isDraft or .isPrerelease)')" = false
-            gh release download "$GITHUB_REF_NAME" --dir published
-            diff <(cd dist && ls -1) <(cd published && ls -1)
-            (cd published && sha256sum --check --strict SHA256SUMS.txt)
-          else
-            gh release create "$GITHUB_REF_NAME" dist/*.whl dist/*.zip dist/*.tgz dist/*.mcpb dist/server.json dist/SHA256SUMS.txt --verify-tag --title "Ya-Ma $GITHUB_REF_NAME" --generate-notes
+          # Recheck after the Windows build. Never move or overwrite a tag.
+          test "$(python scripts/release.py | tr -d '\r')" = publish
+          if ! git show-ref --verify --quiet "refs/tags/$TAG"; then
+            git push origin "$GITHUB_SHA:refs/tags/$TAG"
           fi
+          gh release create "$TAG" dist/*.whl dist/*.zip dist/*.tgz dist/*.mcpb dist/server.json dist/SHA256SUMS.txt --verify-tag --title "Ya-Ma $TAG" --generate-notes
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name | tr -d '\r')" = "$TAG"
+      - name: Verify the published files before updating catalogs
+        if: steps.release.outputs.tag != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          test "$(gh release view "$TAG" --json isDraft,isPrerelease --jq '(.isDraft or .isPrerelease)' | tr -d '\r')" = false
+          gh release download "$TAG" --dir published
+          if [[ -d dist ]]; then
+            diff <(cd dist && ls -1) <(cd published && ls -1)
+            cmp dist/SHA256SUMS.txt published/SHA256SUMS.txt
+          fi
+          (cd published && sha256sum --check --strict SHA256SUMS.txt)
   registry:
     needs: package
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && github.repository == 'grebennikovxyz/ya-mail-plugin'
+    if: needs.package.outputs.tag != ''
+    env:
+      TAG: ${{ needs.package.outputs.tag }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -126,19 +170,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          version="${GITHUB_REF_NAME#v}"
+          version="${TAG#v}"
           asset="yandex-mail-$version.mcpb"
-          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --pattern "$asset" --pattern server.json --pattern SHA256SUMS.txt
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$asset" --pattern server.json --pattern SHA256SUMS.txt
           test -s "$asset"
           test -s server.json
           sha256sum --check --strict --ignore-missing SHA256SUMS.txt
           jq -e --arg version "$version" --arg sha "$(sha256sum "$asset" | cut -d' ' -f1)" \
-            --arg link "https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/$asset" \
+            --arg link "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$asset" \
             '.version == $version and .name == "io.github.grebennikovxyz/ya-mail-plugin" and
              (.packages | length) == 1 and .packages[0].identifier == $link and .packages[0].fileSha256 == $sha' server.json
       - name: Publish the verified bundle to the official MCP Registry
         run: |
-          url="https://registry.modelcontextprotocol.io/v0.1/servers/io.github.grebennikovxyz%2Fya-mail-plugin/versions/${GITHUB_REF_NAME#v}"
+          url="https://registry.modelcontextprotocol.io/v0.1/servers/io.github.grebennikovxyz%2Fya-mail-plugin/versions/${TAG#v}"
           verify_listing() {
             jq -e --slurpfile local server.json '
               .server as $remote | $local[0] as $expected |
@@ -161,11 +205,8 @@ jobs:
           curl -fsSL --max-time 30 --retry 4 --retry-all-errors "$url" -o registry-response.json
           verify_listing
   marketplaces:
-    needs: [verify, package]
-    if: >-
-      !cancelled() && needs.verify.result == 'success' &&
-      (needs.package.result == 'success' ||
-       (needs.package.result == 'skipped' && github.ref == 'refs/heads/main'))
+    needs: package
+    if: needs.package.outputs.tag != ''
     concurrency:
       group: clawhub-${{ matrix.channel }}
       cancel-in-progress: false
@@ -184,15 +225,14 @@ jobs:
         id: release
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.package.outputs.tag }}
         run: |
-          tag="v$(python scripts/marketplaces.py)"
           latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
-          if [[ "$latest" != "$tag" ]]; then
-            echo "Current stable release is $latest. Waiting for $tag."
-            [[ "$GITHUB_REF_TYPE" != tag ]] || exit 1
+          if [[ "$latest" != "$TAG" ]]; then
+            echo "A newer release ($latest) has superseded $TAG."
             exit 0
           fi
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         if: steps.release.outputs.tag
         with:

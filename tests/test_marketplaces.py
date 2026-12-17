@@ -7,6 +7,71 @@ from types import SimpleNamespace
 import pytest
 
 
+@pytest.mark.parametrize(
+    "version,latest,ref,main,tag,expected",
+    [
+        ("0.8.0", "v0.6.0", "refs/heads/main", "new", None, "publish"),
+        ("0.10.0", "v0.9.0", "refs/heads/main", "new", None, "publish"),
+        ("0.8.0", "v0.8.0", "refs/heads/main", "new", "old", "sync"),
+        ("0.8.0", "v0.6.0", "refs/heads/main", "new", "new", "publish"),
+        ("0.8.0", "v0.6.0", "refs/tags/v0.8.0", "later", "new", "publish"),
+        ("0.8.0", "v0.6.0", "refs/heads/main", "later", None, "skip"),
+        ("0.8.0", "v0.6.0", "refs/heads/dev", "new", None, "skip"),
+        ("0.8.0", "v0.6.0", "refs/pull/5/merge", "new", None, "skip"),
+    ],
+)
+def test_release_decision(monkeypatch, version, latest, ref, main, tag, expected):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
+    from release import decision
+
+    assert decision(version, latest, ref, "new", main, tag) == expected
+
+
+@pytest.mark.parametrize(
+    "latest,ref,tag",
+    [
+        ("v0.9.0", "refs/heads/main", None),
+        ("v0.6.0", "refs/heads/main", "unrelated"),
+        ("v0.6.0", "refs/tags/v0.8.0", "unrelated"),
+        ("v0.6.0", "refs/tags/v0.8.0", None),
+        ("v0.6.0", "refs/tags/v0.7.0", "new"),
+        ("v0.8.0", "refs/heads/main", None),
+        ("v0.6.0-rc1", "refs/heads/main", None),
+        ("", "refs/heads/main", None),
+    ],
+)
+def test_release_refuses_unsafe_state(monkeypatch, latest, ref, tag):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
+    from release import decision
+
+    with pytest.raises(ValueError):
+        decision("0.8.0", latest, ref, "new", "new", tag)
+
+
+def test_release_uses_live_commit_of_annotated_tag(monkeypatch, capsys):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
+    import release
+
+    monkeypatch.setenv("GITHUB_REPOSITORY", "grebennikovxyz/ya-mail-plugin")
+    monkeypatch.setenv("GITHUB_REF", "refs/heads/main")
+    monkeypatch.setenv("GITHUB_SHA", "checked")
+    monkeypatch.setattr(release, "sync", lambda root: "0.8.0")
+
+    def output(*args):
+        if args[0] == "gh":
+            return "v0.6.0"
+        assert args[:3] == ("git", "ls-remote", "origin")
+        return (
+            "checked\trefs/heads/main\n"
+            "object\trefs/tags/v0.8.0\n"
+            "checked\trefs/tags/v0.8.0^{}"
+        )
+
+    monkeypatch.setattr(release, "output", output)
+    release.main()
+    assert capsys.readouterr().out.strip() == "publish"
+
+
 def test_single_version_bump_and_release_checks(tmp_path, monkeypatch):
     root = Path(__file__).resolve().parents[1]
     monkeypatch.syspath_prepend(str(root / "scripts"))

@@ -20,17 +20,22 @@ MANIFESTS = (
 )
 
 
-def sync(root, new_version=None, tag=None):
-    project = root / "pyproject.toml"
-    toml = project.read_text(encoding="utf-8")
-    current = tomllib.loads(toml)["project"]["version"]
-    version = current if new_version is None else new_version
+def stable_version(version):
     if not re.fullmatch(
         r"(?:0|[1-9][0-9]{0,5})(?:\.(?:0|[1-9][0-9]{0,5})){2}", version
     ):
         raise ValueError(
             f"Expected a stable major.minor.patch version, got {version!r}"
         )
+    return tuple(map(int, version.split(".")))
+
+
+def sync(root, new_version=None, tag=None):
+    project = root / "pyproject.toml"
+    toml = project.read_text(encoding="utf-8")
+    current = tomllib.loads(toml)["project"]["version"]
+    version = current if new_version is None else new_version
+    stable_version(version)
     if tag is not None and tag != f"v{version}":
         raise ValueError(f"Tag {tag!r} must be v{version}")
 
