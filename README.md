@@ -1,5 +1,23 @@
 # Ya-Ma
 
+[![Последний релиз Ya-Ma на GitHub](https://img.shields.io/github/v/release/grebennikovxyz/ya-mail-plugin?label=GitHub&logo=github&color=007ec6)](https://github.com/grebennikovxyz/ya-mail-plugin/releases/latest)
+[![Проверено с клиентом Python MCP 2.3.0 в режиме auto](https://img.shields.io/badge/%D0%9A%D0%BB%D0%B8%D0%B5%D0%BD%D1%82%20MCP%202.3.0-%D0%BF%D1%80%D0%BE%D0%B2%D0%B5%D1%80%D0%B5%D0%BD-28784A?logo=python&logoColor=white)](#совместимость-с-mcp-2)
+[![Согласованная версия протокола MCP 2025-11-25](https://img.shields.io/badge/MCP-2025--11--25-53364F?logo=modelcontextprotocol&logoColor=white)](#совместимость-с-mcp-2)
+
+**Каталоги**
+[![Ya-Ma в каталоге автора](https://img.shields.io/badge/Ya--Ma-53364F)](https://plugins.grebennikov.xyz/ya-ma/)
+[![Ya-Ma в MCP Registry](https://img.shields.io/badge/MCP%20Registry-262626?logo=modelcontextprotocol&logoColor=white)](https://registry.modelcontextprotocol.io/?q=io.github.grebennikovxyz%2Fya-mail-plugin)
+[![Ya-Ma в Glama](https://img.shields.io/badge/Glama-4655A5)](https://glama.ai/mcp/servers/grebennikovxyz/ya-mail-plugin)
+[![Плагин OpenClaw в ClawHub](https://img.shields.io/badge/ClawHub-plugin-B73535)](https://clawhub.ai/grebennikovxyz/plugins/yandex-mail)
+[![Отдельный навык Ya-Ma в ClawHub](https://img.shields.io/badge/ClawHub-skill-B73535)](https://clawhub.ai/grebennikovxyz/skills/ya-ma)
+
+**Установка**
+[![Каталог Ya-Ma для Codex](https://img.shields.io/badge/Codex-24292F)](#codex)
+[![Каталог Ya-Ma для Claude Code](https://img.shields.io/badge/Claude%20Code-A34425?logo=claude&logoColor=white)](#claude-code)
+[![Установка в OpenClaw из репозитория](https://img.shields.io/badge/OpenClaw-B73535)](#openclaw)
+[![Расширение Gemini CLI из репозитория](https://img.shields.io/badge/Gemini%20CLI-315FBD?logo=googlegemini&logoColor=white)](#gemini-cli)
+[![Установка ноды n8n из релиза GitHub](https://img.shields.io/badge/n8n-B52653?logo=n8n&logoColor=white)](n8n/README.md)
+
 Для Яндекс Почты напишите **«Подключи ящик»**. Для другого почтового сервера напишите **[«Подключи IMAP»](#свой-сервер-imap)**. Вводите пароль только в мастере.
 
 ## Подключение через каталог
@@ -16,7 +34,7 @@
 
 ## Установка из репозитория GitHub
 
-Ya-Ma устанавливается из публичного репозитория в Codex, Claude Code и OpenClaw. Для OpenClaw начните с раздела установки полного плагина ниже. Для других клиентов сначала установите команду Ya-Ma. [Репозиторий Ya-Ma](https://github.com/grebennikovxyz/ya-mail-plugin)
+Из [репозитория Ya-Ma](https://github.com/grebennikovxyz/ya-mail-plugin) можно установить плагин для [Codex](#codex), [Claude Code](#claude-code), [OpenClaw](#openclaw) или расширение для [Gemini CLI](#gemini-cli). Для ручного подключения MCP сначала установите команду `ya-mail`.
 
 ### 1. Установите команду ya-mail и подключите ящик
 
@@ -43,14 +61,18 @@ ya-mail client-config cursor
 ya-mail client-config hermes --full
 ```
 
-**Gemini CLI** также поддерживает установку расширения из репозитория. Используйте один способ подключения, чтобы имя сервера не дублировалось. Для расширения нужен Node.js, при первом запуске загрузчик подготовит полное окружение, как в OpenClaw.
+#### Gemini CLI
+
+Установите расширение из репозитория или подключите сервер через `ya-mail client-config gemini`. Выберите один способ, чтобы имя сервера не дублировалось. Для расширения нужен Node.js. При первом запуске загрузчик подготовит полное окружение, как в OpenClaw.
 
 ```sh
 gemini extensions install https://github.com/grebennikovxyz/ya-mail-plugin --ref main
 gemini mcp list
 ```
 
-**Codex** использует каталог `grebennikov-mail`.
+#### Codex
+
+Codex запускает `ya-mail` из `PATH`. Сначала [установите команду и подключите ящик](#1-установите-команду-ya-mail-и-подключите-ящик). Затем добавьте каталог автора `grebennikov-mail` и установите из него Ya-Ma.
 
 ```sh
 codex plugin marketplace add grebennikovxyz/ya-mail-plugin --ref main
@@ -58,7 +80,9 @@ codex plugin add yandex-mail@grebennikov-mail
 codex plugin list --marketplace grebennikov-mail
 ```
 
-**Claude Code** использует каталог `grebennikov-ya-mail`.
+#### Claude Code
+
+Добавьте каталог автора `grebennikov-ya-mail` и установите из него Ya-Ma.
 
 ```sh
 claude plugin marketplace add grebennikovxyz/ya-mail-plugin
@@ -66,7 +90,9 @@ claude plugin install yandex-mail@grebennikov-ya-mail
 claude plugin list
 ```
 
-**OpenClaw** читает каталог Claude из того же репозитория. Первая команда показывает карточку Ya-Ma. При установке `--force` подтверждает выбор источника GitHub и позволяет заменить существующую копию, а `--accept-capabilities` разрешает заявленные возможности MCP.
+#### OpenClaw
+
+OpenClaw читает каталог Claude из того же репозитория. Первая команда показывает карточку Ya-Ma. При установке `--force` подтверждает выбор источника GitHub и позволяет заменить существующую копию, а `--accept-capabilities` разрешает заявленные возможности MCP. Также можно [установить плагин из ClawHub](#установка-из-clawhub-для-openclaw).
 
 ```sh
 openclaw plugins marketplace list grebennikovxyz/ya-mail-plugin
@@ -398,9 +424,17 @@ Ya-Ma использует локальную SQLite для ускорения �
 
 `ya-mail disconnect адрес@домен` удаляет пароль из локального хранилища и локальные данные этого ящика. Для полного отзыва удалите созданный пароль в Яндекс ID. Если вы пользовались отдельным адаптером 360 в версии 0.5.2, удалите его локальный токен командой `ya-mail disconnect-360` и отзовите старый доступ в Яндекс ID. [Пароли приложений](https://id.yandex.ru/security/app-passwords) · [Доступы к данным](https://id.yandex.ru/profile/access)
 
+## Совместимость с MCP 2
+
+**Ya-Ma работает с официальным клиентом Python MCP 2.3.0 в режимах `auto` и `legacy`.** Оставьте `auto`, если клиент позволяет выбрать режим. Клиент и сервер согласуют протокол `2025-11-25` через `initialize`.
+
+Проверены оба режима для полного доступа по stdio, для чтения по stdio и для Streamable HTTP. В каждом случае клиент получил каталог инструментов через `tools/list` и вызвал `list_accounts` на пустом профиле.
+
+Прямой поддержки [протокола 2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28) пока нет. Сервер с Python SDK 1.30.0 отклоняет `server/discover` и прямой запрос `tools/list` этой версии. Клиенту нужна поддержка `initialize`. Значение `2.0` в поле `jsonrpc` обозначает версию формата сообщений JSON-RPC.
+
 ## Проверка
 
-Проверка `python scripts/check_mcp_protocol.py` запускает сервер с временным профилем и тестирует stdio и HTTP. Версия `2.0` в поле `jsonrpc` относится к формату сообщений. С серверной библиотекой MCP Python 1.30.0 согласуется протокол `2025-11-25` через `initialize`. Прямые запросы `server/discover` и `tools/list` по [спецификации 2026-07-28](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/docs/specification/2026-07-28/index.mdx) сервер отклоняет. Для такого сервера клиенту нужен режим с поддержкой `initialize`. Нулевой код выхода диагностического скрипта означает, что измерение выполнено и контрольный запрос прошёл.
+Команда `python scripts/check_mcp_protocol.py` запускает сервер с временным профилем и сравнивает прямые запросы `2026-07-28` с подключением через `initialize` по stdio и HTTP. При нулевом коде выхода проверьте результат каждой операции в отчёте. Скрипт допускает отказ в прямых запросах, если контрольное подключение прошло успешно.
 
 ```sh
 uv run --python 3.13 --with pytest pytest -q
