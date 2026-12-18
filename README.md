@@ -1,5 +1,7 @@
 # Ya-Ma
 
+[![Пока агенты спят, дежурный Ya-Ma проверяет почту. За ночь без вызова модели потрачено 0 токенов](docs/ya-ma-watch.webp)](#почтовый-дежурный)
+
 [![Последний релиз Ya-Ma на GitHub](https://img.shields.io/github/v/release/grebennikovxyz/ya-mail-plugin?label=GitHub&logo=github&color=007ec6)](https://github.com/grebennikovxyz/ya-mail-plugin/releases/latest)
 [![Проверено с клиентом Python MCP 2.3.0 в режиме auto](https://img.shields.io/badge/%D0%9A%D0%BB%D0%B8%D0%B5%D0%BD%D1%82%20MCP%202.3.0-%D0%BF%D1%80%D0%BE%D0%B2%D0%B5%D1%80%D0%B5%D0%BD-28784A?logo=python&logoColor=white)](#совместимость-с-mcp-2)
 [![Согласованная версия протокола MCP 2025-11-25](https://img.shields.io/badge/MCP-2025--11--25-53364F?logo=modelcontextprotocol&logoColor=white)](#совместимость-с-mcp-2)
