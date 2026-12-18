@@ -7,7 +7,7 @@ from datetime import date
 from email import policy
 from email.parser import BytesParser
 from itertools import batched, islice
-from typing import Annotated
+from typing import Annotated, Literal, get_args
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -19,6 +19,7 @@ Short = Annotated[
 ]
 Number = Annotated[int, Field(ge=1, le=4294967295)]
 PageSize = Annotated[int, Field(ge=1, le=100)]
+ReadFormat = Literal["auto", "metadata", "compact", "text", "html", "markdown"]
 MAX_MESSAGE = 32 * 1024 * 1024
 HEADER = b"BODY[HEADER.FIELDS (DATE FROM TO CC REPLY-TO SUBJECT MESSAGE-ID REFERENCES IN-REPLY-TO)]"
 HEADER_PEEK = HEADER.replace(b"BODY[", b"BODY.PEEK[").decode()
@@ -335,8 +336,10 @@ def filename_parameter(attributes):
     return None
 
 
-def has_attachment(structure, name=None, mime=None):
-    """Match both selectors on one MIME part using only IMAP BODYSTRUCTURE."""
+def structure_parts(structure):
+    """Mirror mime_parts() order, including inline parts, from IMAP BODYSTRUCTURE."""
+    if not structure or len(structure) < 2:
+        raise Problem("Сервер не вернул структуру вложений.")
     multipart = isinstance(structure[0], list)
     if multipart:
         kind = "multipart"
@@ -352,28 +355,28 @@ def has_attachment(structure, name=None, mime=None):
     )
     if filename is None:
         filename = filename_parameter(params)
-    attached = (
-        filename is not None
-        or kind == "message"
-        or (
-            not multipart
-            and kind != "text"
-            and not structure[3]
-            and not (disposition and disposition[0].upper() == b"INLINE")
-        )
-        or (disposition and disposition[0].upper() == b"ATTACHMENT")
-    )
-    if (
-        attached
-        and (not mime or mime.lower() == f"{kind}/{subtype}")
-        and (not name or name.casefold() in (filename or "").casefold())
-    ):
-        return True
-    # Match numbered_parts: never descend into attached messages or containers.
-    return bool(
-        not attached
-        and multipart
-        and any(has_attachment(part, name, mime) for part in structure[0])
+    role = disposition[0].upper() if disposition else None
+    attached = bool(filename) or kind == "message" or role == b"ATTACHMENT"
+    if multipart and not attached:
+        for part in structure[0]:
+            yield from structure_parts(part)
+        return
+    content_id = not multipart and len(structure) > 3 and structure[3]
+    if kind == "text" and not attached and not content_id:
+        return
+    inline = not attached and (bool(content_id) or role == b"INLINE")
+    # BODYSTRUCTURE reports transfer-encoded octets, not the decoded file size.
+    size = structure[6] if not multipart and len(structure) > 6 else None
+    yield inline, {"name": filename, "type": f"{kind}/{subtype}", "bytes": size}
+
+
+def has_attachment(structure, name=None, mime=None):
+    """Match both selectors on one MIME part using only IMAP BODYSTRUCTURE."""
+    return any(
+        not inline
+        and (not mime or mime.lower() == part["type"])
+        and (not name or name.casefold() in (part["name"] or "").casefold())
+        for inline, part in structure_parts(structure)
     )
 
 
@@ -490,26 +493,56 @@ def summaries(client, account, folder, validity, uids, *, scan=None):
     return result
 
 
-def summary(ref, row, msg):
+def headers(msg):
+    return {
+        k: str(msg.get(k, ""))
+        for k in (
+            "Date",
+            "From",
+            "To",
+            "Cc",
+            "Reply-To",
+            "Subject",
+            "Message-ID",
+            "In-Reply-To",
+            "References",
+        )
+    }
+
+
+def summary(ref, row, msg, *, nested=False):
+    fields = headers(msg)
     return {
         "ref": ref.model_dump(),
-        **{
-            k: str(msg.get(k, ""))
-            for k in (
-                "Date",
-                "From",
-                "To",
-                "Cc",
-                "Reply-To",
-                "Subject",
-                "Message-ID",
-                "In-Reply-To",
-                "References",
-            )
-        },
+        **({"headers": fields} if nested else fields),
         **flags_view(row.get(b"FLAGS", ())),
         "bytes": row.get(b"RFC822.SIZE"),
     }
+
+
+def metadata_rows(client, account, folder, validity, uids, *, nested=False):
+    """Fetch one page without accessing message bodies or updating learning state."""
+    if not uids:
+        return []
+    rows = client.fetch(uids, [HEADER_PEEK, "FLAGS", "RFC822.SIZE", "BODYSTRUCTURE"])
+    result = []
+    for uid in uids:
+        row = rows.get(uid)
+        if row is None:
+            continue
+        ref = Ref(account=account.email, folder=folder, validity=validity, uid=uid)
+        msg = fetched_headers(row)
+        item = summary(ref, row, msg, nested=nested)
+        item["attachments"] = []
+        item["inline_parts"] = []
+        for number, (inline, part) in enumerate(
+            structure_parts(row.get(b"BODYSTRUCTURE")), 1
+        ):
+            key = "inline_parts" if inline else "attachments"
+            item[key].append({"part": number, **part})
+        result.append(item)
+    attach_local_labels(account.email, result)
+    return result
 
 
 def attach_local_labels(email, result):
@@ -531,7 +564,20 @@ def attach_local_labels(email, result):
         for batch in batched([*keys, *legacy], 800)
         for k, v in local_labels(email, batch).items()
     }
+    categories = {}
+    if keys:
+        with database() as db:
+            for batch in batched(keys, 800):
+                slots = ",".join("?" for _ in batch)
+                categories.update(
+                    db.execute(
+                        f"SELECT identity,category FROM local_categories WHERE email=? AND identity IN ({slots})",
+                        (email, *batch),
+                    )
+                )
     for item, key, previous in zip(result, keys, legacy):
+        if key in categories:
+            item["local_category"] = categories[key]
         item["local_labels"] = labels.get(key, [])
         item["labels"] = sorted(set(item["labels"] + item["local_labels"]))
         item["unverified_local_labels"] = sorted(
@@ -548,6 +594,7 @@ def search_folder(
     before_ref=None,
     *,
     ids_only=False,
+    metadata=False,
     scan=None,
 ):
     folder_policy.allow(account.email, folder, None if scan else client)
@@ -572,19 +619,21 @@ def search_folder(
     )
     uids = list(islice(stream, limit + 1))
     page = uids[:limit]
+    if ids_only:
+        messages = [
+            {
+                "ref": Ref(
+                    account=account.email, folder=folder, validity=validity, uid=uid
+                ).model_dump()
+            }
+            for uid in page
+        ]
+    elif metadata:
+        messages = metadata_rows(client, account, folder, validity, page)
+    else:
+        messages = summaries(client, account, folder, validity, page, scan=scan)
     return {
-        "messages": (
-            [
-                {
-                    "ref": Ref(
-                        account=account.email, folder=folder, validity=validity, uid=uid
-                    ).model_dump()
-                }
-                for uid in page
-            ]
-            if ids_only
-            else summaries(client, account, folder, validity, page, scan=scan)
-        ),
+        "messages": messages,
         "next_before": Ref(
             account=account.email, folder=folder, validity=validity, uid=page[-1]
         ).model_dump()
@@ -663,8 +712,10 @@ def parts(msg):
     return (part for _, part in numbered_parts(msg))
 
 
-def body(msg):
-    item = msg.get_body(preferencelist=("plain", "html"))
+def body(msg, *, prefer_html=False):
+    item = msg.get_body(
+        preferencelist=("html", "plain") if prefer_html else ("plain", "html")
+    )
     if item is None:
         return "", "text/plain"
     raw = item.get_payload(decode=True) or b""
@@ -692,16 +743,36 @@ def attachment_content(part):
     raise Problem("Этот составной MIME-объект нельзя скачать как отдельный файл.")
 
 
-def read(client, account, ref, offset, count, compact=False):
+def read(
+    client, account, ref, offset, count, compact=False, format: ReadFormat = "auto"
+):
     from .knowledge import refresh_export, remember_read
 
+    if format not in get_args(ReadFormat):
+        raise Problem("Неизвестный формат чтения письма.")
+    if format == "metadata":
+        checked_folder(client, ref, account)
+        items = metadata_rows(
+            client, account, ref.folder, ref.validity, [ref.uid], nested=True
+        )
+        if not items:
+            raise Problem("Письмо перемещено или удалено. Повторите поиск.")
+        folder_policy.allow(account.email, ref.folder, client)
+        connection_id(account)
+        return items[0]
     msg = raw_message(client, ref, account)
-    content, mime = body(msg)
-    if compact and mime == "text/html":
+    content, mime = body(msg, prefer_html=format in {"html", "markdown"})
+    if format == "auto" and compact:
+        format = "compact"
+    if format == "compact" and mime == "text/html":
         from .routing import VisibleText
 
         content = " ".join(VisibleText.extract(content).split())
         mime = "text/plain"
+    elif format in {"text", "html", "markdown"}:
+        from .message_tools import render_body
+
+        content, mime = render_body(content, mime, format)
     flags = client.get_flags([ref.uid]).get(ref.uid)
     if flags is None:
         raise Problem("Письмо перемещено или удалено. Повторите поиск.")
@@ -715,20 +786,7 @@ def read(client, account, ref, offset, count, compact=False):
         "memory": memory,
         "ref": ref.model_dump(),
         **flags_view(flags),
-        "headers": {
-            k: str(msg.get(k, ""))
-            for k in (
-                "From",
-                "To",
-                "Cc",
-                "Reply-To",
-                "Subject",
-                "Date",
-                "Message-ID",
-                "References",
-                "In-Reply-To",
-            )
-        },
+        "headers": headers(msg),
         "body": content[offset : offset + count],
         "body_type": mime,
         "truncated": offset + count < len(content),

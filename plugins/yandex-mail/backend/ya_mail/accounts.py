@@ -188,6 +188,10 @@ def database():
             CREATE TABLE IF NOT EXISTS labels(
                 email TEXT REFERENCES accounts(email) ON DELETE CASCADE, name TEXT,
                 PRIMARY KEY(email,name));
+            CREATE TABLE IF NOT EXISTS local_categories(
+                email TEXT REFERENCES accounts(email) ON DELETE CASCADE,
+                identity TEXT NOT NULL, category TEXT NOT NULL,
+                PRIMARY KEY(email,identity));
             CREATE TABLE IF NOT EXISTS label_colors(
                 email TEXT REFERENCES accounts(email) ON DELETE CASCADE,
                 name TEXT, color TEXT NOT NULL, PRIMARY KEY(email,name));

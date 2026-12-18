@@ -20,6 +20,21 @@ def main():
     cli = argparse.ArgumentParser(prog="ya-mail", description="Ya-Ma для Codex")
     actions = cli.add_subparsers(dest="action", required=True)
     lazy_cli.register(actions)
+    monitor = actions.add_parser("watch", help="Почтовый дежурный")
+    commands = monitor.add_subparsers(dest="watch_command", required=True)
+    for command in (
+        "run",
+        "once",
+        "status",
+        "pause",
+        "resume",
+        "install",
+        "uninstall",
+        "service-status",
+    ):
+        commands.add_parser(command)
+    for command in ("event", "retry", "dismiss"):
+        commands.add_parser(command).add_argument("event_id")
     clients.register(actions)
     updates = actions.add_parser("updates", help="Проверка опубликованной версии Ya-Ma")
     setting = updates.add_mutually_exclusive_group()
@@ -92,6 +107,28 @@ def main():
     )
     logout.add_argument("account")
     args = cli.parse_args()
+    if args.action == "watch":
+        from . import watch, watch_codex
+
+        try:
+            if args.watch_command == "event":
+                watch_codex.serve(args.event_id)
+                return
+            if args.watch_command in ("run", "once"):
+                result = watch.run(once=args.watch_command == "once")
+            elif args.watch_command == "status":
+                result = watch.status()
+            else:
+                action = (
+                    "status"
+                    if args.watch_command == "service-status"
+                    else args.watch_command
+                )
+                result = watch.control(action, getattr(args, "event_id", None))
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+        except (Problem, ValueError) as exc:
+            cli.exit(1, f"{exc}\n")
+        return
     if args.action == "client-config":
         clients.dispatch(args)
         return
@@ -143,6 +180,7 @@ def main():
                 start_background()
                 server.interactive = True
                 try:
+                    server.register_local(server.mcp)
                     server.mcp.run()
                 finally:
                     server.interactive = False

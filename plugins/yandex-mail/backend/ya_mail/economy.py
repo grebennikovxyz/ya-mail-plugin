@@ -35,16 +35,22 @@ def select(catalog):
     )
 
 
-def _options():
+def _options(*, event=None):
     from .readonly import TOOLS
 
     command = json.dumps(sys.executable, ensure_ascii=False)
     tools = json.dumps([tool.__name__ for tool in TOOLS])
+    args = ["-I", "-m", "ya_mail.cli", "serve-read"]
+    if event is not None:
+        args = ["-I", "-m", "ya_mail.cli", "watch", "event", event]
+        tools = '["read_watch_event"]'
     # -I prevents importing a different package from cwd, user site or PYTHONPATH.
     config = (
         "mcp_servers={ya_ma_read={command="
         + command
-        + ',args=["-I","-m","ya_mail.cli","serve-read"],required=true,enabled_tools='
+        + ",args="
+        + json.dumps(args, separators=(",", ":"))
+        + ",required=true,enabled_tools="
         + tools
         + "}}"
     )

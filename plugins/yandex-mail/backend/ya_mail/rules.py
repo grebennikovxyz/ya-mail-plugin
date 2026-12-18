@@ -25,7 +25,7 @@ class CalendarTarget(BaseModel):
 class Settings(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: Short
-    runner: Literal["n8n", "openclaw"]
+    runner: Literal["n8n", "openclaw", "watch"]
     interval_minutes: Annotated[int, Field(ge=1, le=525600)]
     folder: Short
     phrases: Annotated[list[Short], Field(max_length=40)]
@@ -38,6 +38,10 @@ class Settings(BaseModel):
 
     @model_validator(mode="after")
     def validate_scope(self):
+        if self.runner == "watch" and self.calendar:
+            raise ValueError(
+                "Дежурный автоматически выполняет только выгрузку на Диск."
+            )
         if self.sender:
             address(self.sender)
         if not all(v.strip() for v in [self.name, self.disk_owner_uid, *self.phrases]):
@@ -217,7 +221,7 @@ def activate(client, account, rule_id):
         "active": True,
         "runner": settings.runner,
         "interval_minutes": settings.interval_minutes,
-        "external_schedule_required": True,
+        "external_schedule_required": settings.runner != "watch",
     }
 
 
@@ -290,7 +294,7 @@ def preview(client, account, settings, limit):
     }
 
 
-def run(client, account, rule_id, limit, receipt, decisions):
+def run(client, account, rule_id, limit, receipt, decisions, *, guard=None):
     with _exclusive(account, rule_id) as settings:
         feed = "rule:" + rule_id
         choices = {item.uid: item for item in decisions}
@@ -304,6 +308,8 @@ def run(client, account, rule_id, limit, receipt, decisions):
         def check():
             with database() as db:
                 _load(db, account.email, rule_id, require_active=True)
+                if guard:
+                    guard(db)
             feeds.require_active(client, account, settings.folder)
 
         check()
@@ -380,11 +386,13 @@ def run(client, account, rule_id, limit, receipt, decisions):
         return {**page, "rule_id": rule_id, "items": items}
 
 
-def acknowledge(client, account, rule_id, receipt, saved, skipped):
+def acknowledge(client, account, rule_id, receipt, saved, skipped, *, guard=None):
     with _exclusive(account, rule_id) as settings:
         feeds.require_active(client, account, settings.folder)
 
         def complete(db, required):
+            if guard:
+                guard(db)
             _load(db, account.email, rule_id, require_active=True)
             rows = db.execute(
                 "SELECT * FROM routing_steps WHERE rule_id=? AND receipt=?",

@@ -118,6 +118,17 @@ def test_manifest_stdio_handshake(tmp_path):
             by_name = {t.name: t for t in tools}
             assert {
                 "begin_imap_connection",
+                "get_message",
+                "list_messages_by_label",
+                "list_messages_in_folder",
+                "add_message_labels",
+                "remove_message_labels",
+                "delete_message",
+                "create_attachment_link",
+                "set_mail_watch",
+                "control_mail_watch",
+                "mail_watch_results",
+                "mail_watch_status",
                 "begin_plugin_connection",
                 "finish_plugin_connection",
                 "search_email_ids",

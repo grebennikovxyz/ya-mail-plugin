@@ -19,6 +19,85 @@
       }
     ]
   },
+  "get_message": {
+    "description": "Get headers, flags, labels and MIME parts without fetching a body or learning contacts. Part bytes are transfer-encoded octets.",
+    "fields": [
+      {
+        "name": "ref",
+        "type": "object",
+        "required": true
+      }
+    ]
+  },
+  "list_messages_by_label": {
+    "description": "List metadata and MIME parts by local or IMAP label in a folder or all active folders. Continue with next_before and identical settings.",
+    "fields": [
+      {
+        "name": "account",
+        "type": "string",
+        "required": true
+      },
+      {
+        "name": "label",
+        "type": "string",
+        "required": true
+      },
+      {
+        "name": "folder",
+        "type": "string"
+      },
+      {
+        "name": "limit",
+        "type": "integer",
+        "default": 25,
+        "minimum": 1,
+        "maximum": 100
+      },
+      {
+        "name": "before",
+        "type": "object"
+      },
+      {
+        "name": "include_archive",
+        "type": "boolean",
+        "default": false
+      }
+    ]
+  },
+  "list_messages_in_folder": {
+    "description": "List metadata and MIME parts in one allowed folder. IMAP internal dates include since and exclude until. Continue with next_before.",
+    "fields": [
+      {
+        "name": "account",
+        "type": "string",
+        "required": true
+      },
+      {
+        "name": "folder",
+        "type": "string",
+        "required": true
+      },
+      {
+        "name": "limit",
+        "type": "integer",
+        "default": 25,
+        "minimum": 1,
+        "maximum": 100
+      },
+      {
+        "name": "before",
+        "type": "object"
+      },
+      {
+        "name": "since",
+        "type": "string"
+      },
+      {
+        "name": "until",
+        "type": "string"
+      }
+    ]
+  },
   "check_plugin_updates": {
     "description": "Check release channels. Use direct_question=true only for a live question about the plugin version.",
     "fields": [
@@ -444,7 +523,7 @@
     ]
   },
   "read_message": {
-    "description": "Read without marking seen. Use compact=true for plain text from HTML and retain that setting across pages. Apply the mailbox learning and export settings.",
+    "description": "Read without marking seen. metadata skips body and learning. Use compact, text, sanitized html or markdown for tables. Keep the same format across pages. Body reads apply mailbox learning and export settings.",
     "fields": [
       {
         "name": "ref",
@@ -468,6 +547,19 @@
         "name": "compact",
         "type": "boolean",
         "default": false
+      },
+      {
+        "name": "format",
+        "type": "string",
+        "options": [
+          "auto",
+          "metadata",
+          "compact",
+          "text",
+          "html",
+          "markdown"
+        ],
+        "default": "auto"
       }
     ]
   },
@@ -919,6 +1011,36 @@
       }
     ]
   },
+  "add_message_labels": {
+    "description": "Add IMAP labels to messages in one folder. Unsupported labels remain local to this profile.",
+    "fields": [
+      {
+        "name": "refs",
+        "type": "array",
+        "required": true
+      },
+      {
+        "name": "labels",
+        "type": "array",
+        "required": true
+      }
+    ]
+  },
+  "remove_message_labels": {
+    "description": "Remove selected IMAP or local labels in one folder.",
+    "fields": [
+      {
+        "name": "refs",
+        "type": "array",
+        "required": true
+      },
+      {
+        "name": "labels",
+        "type": "array",
+        "required": true
+      }
+    ]
+  },
   "create_folder": {
     "description": "Create a mailbox folder.",
     "fields": [
@@ -935,7 +1057,7 @@
     ]
   },
   "move_messages": {
-    "description": "Move selected messages in one mailbox. Moving to Trash, Spam or Drafts requires the owner to type the displayed digest phrase.",
+    "description": "Move selected messages. Optional local_category is visible only in Ya-Ma after proven UID mapping. Trash, Spam and Drafts require the owner's digest phrase.",
     "fields": [
       {
         "name": "refs",
@@ -956,6 +1078,20 @@
           "drafts",
           "sent"
         ]
+      },
+      {
+        "name": "local_category",
+        "type": "string"
+      }
+    ]
+  },
+  "delete_message": {
+    "description": "Move a single message to the server Trash after owner confirmation. Never expunge the Trash.",
+    "fields": [
+      {
+        "name": "ref",
+        "type": "object",
+        "required": true
       }
     ]
   },
