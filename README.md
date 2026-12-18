@@ -1,4 +1,4 @@
-# Ya-Ma (Yandex Mail client)
+# Ya-Ma (Yandex Mail and any IMAP  client)
 
 [![Пока агенты спят, дежурный Ya-Ma проверяет почту. За ночь без вызова модели потрачено 0 токенов](docs/ya-ma-watch.webp)](#почтовый-дежурный)
 
