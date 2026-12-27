@@ -23,6 +23,43 @@ from .transport import outgoing
 Addresses = Annotated[list[Short], Field(max_length=100)]
 
 
+class DraftPreview(BaseModel):
+    """Visible send parameters and the exact saved MIME, never proof of consent."""
+
+    model_config = ConfigDict(extra="forbid")
+    to: list[str]
+    cc: list[str]
+    bcc: list[str]
+    subject: str
+    attachments: list[str]
+    sha256: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+
+    @classmethod
+    def capture(cls, summary, digest):
+        return cls(
+            **{
+                key: summary[key]
+                for key in ("to", "cc", "bcc", "subject", "attachments")
+            },
+            sha256=digest,
+        )
+
+    def arguments(self, ref):
+        return {"ref": ref.model_dump(), "expected": self.model_dump()}
+
+
+def matches_append(ref, msg, digest):
+    with database() as db:
+        return (
+            db.execute(
+                """SELECT 1 FROM draft_appends
+               WHERE email=? AND message_id=? AND ref=? AND digest=?""",
+                (ref.account, str(msg["Message-ID"]), ref.model_dump_json(), digest),
+            ).fetchone()
+            is not None
+        )
+
+
 class Attachment(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: Short
@@ -313,7 +350,8 @@ def draft(client, account, letter, *, original=None, expected_route=None):
 def save_draft(client, account, msg, sources, protected=False):
     folder = special(client, "drafts")
     allow(account.email, folder, client)
-    raw = msg.as_bytes()
+    raw = msg.as_bytes(policy=policy.SMTP)
+    digest = hashlib.sha256(raw).hexdigest()
     if sources or protected:
         # APPEND may have succeeded even when the client receives no response.
         with database() as db:
@@ -324,7 +362,7 @@ def save_draft(client, account, msg, sources, protected=False):
                 (
                     account.email,
                     str(msg["Message-ID"]),
-                    hashlib.sha256(raw).hexdigest(),
+                    digest,
                     json.dumps([r.model_dump() for r in sources]),
                 ),
             )
@@ -348,10 +386,10 @@ def save_draft(client, account, msg, sources, protected=False):
                 ref = Ref(**found["messages"][0]["ref"])
         except (IMAP4.error, OSError, Problem):
             pass
-    return registered_draft(account, msg, sources, protected, folder, ref)
+    return registered_draft(account, msg, sources, protected, folder, ref, digest)
 
 
-def registered_draft(account, msg, sources, protected, folder, ref):
+def registered_draft(account, msg, sources, protected, folder, ref, digest=None):
     from .delivery import preview
 
     if ref:
@@ -378,11 +416,13 @@ def registered_draft(account, msg, sources, protected, folder, ref):
             "Черновик сохранён, но сервер не подтвердил его UID. Проверьте Черновики по Message-ID "
             + str(msg["Message-ID"])
         )
-    return {
-        **preview(msg, sources),
-        "folder": folder,
-        "ref": ref.model_dump() if ref else None,
-    }
+    result = preview(msg, sources)
+    result.update(folder=folder, ref=ref.model_dump() if ref else None)
+    if ref:
+        if digest is None:
+            digest = hashlib.sha256(msg.as_bytes(policy=policy.SMTP)).hexdigest()
+        result["send_draft"] = DraftPreview.capture(result, digest).arguments(ref)
+    return result
 
 
 def bind_interrupted_append(client, account, ref, msg=None):

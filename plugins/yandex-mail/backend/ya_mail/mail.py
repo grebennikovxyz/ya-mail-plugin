@@ -760,7 +760,8 @@ def read(
         folder_policy.allow(account.email, ref.folder, client)
         connection_id(account)
         return items[0]
-    msg = raw_message(client, ref, account)
+    raw = raw_bytes(client, ref, account)
+    msg = PARSER.parsebytes(raw)
     content, mime = body(msg, prefer_html=format in {"html", "markdown"})
     if format == "auto" and compact:
         format = "compact"
@@ -794,6 +795,22 @@ def read(
         "attachments": attachments(msg),
         "inline_parts": attachments(msg, inline=True),
     }
+    if (
+        not READ_ONLY.get()
+        and account.mode == "send"
+        and not offset
+        and not result["truncated"]
+        and msg.get("In-Reply-To")
+        and str(msg.get("From")) == account.email
+    ):
+        from . import delivery, outbox
+
+        digest = hashlib.sha256(raw).hexdigest()
+        if outbox.matches_append(ref, msg, digest) and ref.folder == special(
+            client, "drafts"
+        ):
+            expected = outbox.DraftPreview.capture(delivery.preview(msg), digest)
+            result["send_draft"] = expected.arguments(ref)
     attach_local_labels(account.email, [result])
     return result
 

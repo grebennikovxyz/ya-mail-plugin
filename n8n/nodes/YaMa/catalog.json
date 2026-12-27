@@ -1222,17 +1222,21 @@
     ]
   },
   "send_draft": {
-    "description": "Queue this immutable draft once. A corrected draft has a new UID and a fresh undo window.",
+    "description": "Send the exact saved draft via SMTP after a 30-second undo window.",
     "fields": [
       {
         "name": "ref",
         "type": "object",
         "required": true
+      },
+      {
+        "name": "expected",
+        "type": "object"
       }
     ]
   },
   "list_outbox": {
-    "description": "Show queued, stopped, accepted and uncertain sends across chats.",
+    "description": "Check delivery by job_id or exact draft_ref after a lost reply. An empty list does not authorize a resend.",
     "fields": [
       {
         "name": "account",
@@ -1242,6 +1246,10 @@
       {
         "name": "job_id",
         "type": "string"
+      },
+      {
+        "name": "draft_ref",
+        "type": "object"
       }
     ]
   },

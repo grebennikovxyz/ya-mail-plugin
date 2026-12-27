@@ -10,7 +10,8 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
-from pydantic import BaseModel, Field
+from mcp.shared.exceptions import McpError
+from pydantic import BaseModel, Field, ValidationError
 
 from . import accounts, collector_replies, folders, knowledge, mail, outbox
 from .accounts import Problem, current, database
@@ -153,7 +154,32 @@ def previous(db, email, request, digest):
         }
 
 
-async def enqueue(acc, request, fingerprint, msg, sources, draft, ctx, client):
+def direct_reply(msg, original, draft, reviewed_digest):
+    """Match a local preview to our APPEND and the sole sender of the linked original."""
+    if not reviewed_digest or not draft or "Cc" in msg or "Bcc" in msg:
+        return None
+    if (
+        len(original.get_all("Message-ID", [])) != 1
+        or msg.get_all("In-Reply-To") != [original["Message-ID"]]
+        or len(original.get_all("From", [])) != 1
+        or len(msg.get_all("To", [])) != 1
+    ):
+        return None
+    sender = outbox.header_addresses(original, "From")
+    if (
+        len(sender) != 1
+        or outbox.reply_addresses(original) != sender
+        or outbox.header_addresses(msg, "To") != sender
+    ):
+        return None
+    if outbox.matches_append(draft, msg, reviewed_digest):
+        return sender[0].lower()
+    return None
+
+
+async def enqueue(
+    acc, request, fingerprint, msg, sources, draft, ctx, client, *, reviewed_digest=None
+):
     request = str(request)
     digest = hashlib.sha256(fingerprint).hexdigest()
     sources = list({s.model_dump_json(): s for s in sources}.values())
@@ -176,7 +202,8 @@ async def enqueue(acc, request, fingerprint, msg, sources, draft, ctx, client):
         if any(v.defects for v in msg.get_all(h, [])):
             raise Problem("Проверьте формат адресов в черновике.")
     summary = preview(msg, [s for s in sources if s != draft])
-    risks = knowledge.guard(client, acc, msg)
+    risks = []
+    reply_recipient = None
     # A reply addressed to a different person can be risky even when both are familiar.
     if msg.get("In-Reply-To"):
         for s in sources:
@@ -187,6 +214,8 @@ async def enqueue(acc, request, fingerprint, msg, sources, draft, ctx, client):
             if s == bound:
                 bound_original = sender
                 collector_replies.prepare(s, acc.email, sender)
+            if draft and len(sources) == 2:
+                reply_recipient = direct_reply(msg, sender, draft, reviewed_digest)
             original = {a for a, _ in knowledge.addresses(sender, ("From",))}
             reply_to = [a for a, _ in knowledge.addresses(sender, ("Reply-To",))]
             summary.setdefault("reply_sources", []).append(
@@ -194,6 +223,7 @@ async def enqueue(acc, request, fingerprint, msg, sources, draft, ctx, client):
             )
             if {a.lower() for a in recipients} != original:
                 risks.append("Получатель ответа отличается от From исходного письма.")
+    risks.extend(knowledge.guard(client, acc, msg, reply_recipient=reply_recipient))
     if draft:
         with database() as db:
             earlier = db.execute(
@@ -210,8 +240,18 @@ async def enqueue(acc, request, fingerprint, msg, sources, draft, ctx, client):
                 json.dumps(summary, ensure_ascii=False, indent=2),
             ]
         )
-        response = await ctx.elicit(prompt, ConfirmAddresses)
-        if response.action != "accept" or not response.data.send_to_these_addresses:
+        try:
+            response = await ctx.elicit(prompt, ConfirmAddresses)
+        except (McpError, ValidationError) as exc:
+            raise Problem(
+                "Отправка не запланирована. Не удалось получить ответ в форме MCP "
+                "для сверки адресатов. Повторное «Да» в чате не заменяет эту форму."
+            ) from exc
+        if (
+            response.action != "accept"
+            or not response.data
+            or not response.data.send_to_these_addresses
+        ):
             raise Problem("Отправка не запланирована.")
     if draft and mail.raw_message(client, draft, acc).as_bytes() != fingerprint:
         raise Problem("Черновик изменился. Откройте его снова и проверьте получателей.")
@@ -350,11 +390,14 @@ def forget_stopped_copy(email, job):
     return {"job_id": str(job), "state": "stopped", "copy_removed": True}
 
 
-def listing(email, job=None):
+def listing(email, job=None, draft_ref=None):
+    draft = draft_ref.model_dump_json() if draft_ref else None
     with database() as db:
         rows = db.execute(
-            "SELECT id,state,due,preview,result,sources FROM delivery_jobs WHERE email=? AND (? IS NULL OR id=?) ORDER BY rowid DESC LIMIT 100",
-            (email, job, job),
+            """SELECT id,state,due,preview,result,sources FROM delivery_jobs
+               WHERE email=? AND (? IS NULL OR id=?) AND (? IS NULL OR draft_ref=?)
+               ORDER BY rowid DESC LIMIT 100""",
+            (email, job, job, draft, draft),
         ).fetchall()
     result = []
     for r in rows:

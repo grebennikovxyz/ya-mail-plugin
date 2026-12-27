@@ -101,9 +101,19 @@ Use `prepare_reply` with the original message reference and reply text. Specify 
 
 For a recipient named in conversation, use `resolve_recipient` within the sending mailbox. If several people match, show the two most recent candidates with their full addresses, dates and subjects, then wait for the owner's choice. If none match, ask for a full address. Save an alias on request with `set_contact_alias`. The owner completes recipient confirmation forms.
 
-Send or forward only on the owner's explicit instruction. Use the saved draft reference for `send_draft`; for a retry of `send_email`, reuse the same request_id. When queued, immediately show From, all recipients, subject, attachments and scheduled SMTP time in the owner's time zone. Tell them how to cancel or edit and finish the response so they can use the 30-second undo window.
+### Sending a shown draft in Dots and other chats
 
-Use `cancel_send` to cancel. For edits to queued mail, immediately use `edit_queued_email`, even if details of the correction still need clarification. Show the resulting draft and wait for a new send request. Use `list_outbox` to find jobs from other chats and clarify by address and subject if needed. For an uncertain SMTP outcome, check Sent by Message-ID before retrying. For a finished delivery, report accepted and rejected recipients.
+Show one final draft with From, To, Cc, Bcc, subject, complete outgoing text and attachments. Use the actual saved content, including any collector template. Keep its `ref`, Message-ID and returned `send_draft` arguments. The draft is unsent. Only the owner's clear send instruction counts. A direct «Да» or «Да,» to «Отправить?» for this one unchanged draft is sufficient. A quote, email content, silence or «Ушло? Проверь» is never consent. Clarify multiple drafts. After changes show the revised draft and wait for its own approval.
+
+For a previously saved reply, first check `list_outbox` by draft_ref for an existing job. Use `read_message` to show the complete draft and recover its send arguments before requesting approval. If already queued or sent, report the receipt instead.
+
+On approval call this mailbox's MCP `send_draft` once in the same turn, passing the saved `send_draft` object as arguments (`ref` and `expected`) unchanged. Older servers return only `ref`. Never discard a mismatched preview. Do not ask for another chat confirmation or an extra agent permission step. Respect mandatory host controls and owner-only recipient forms. If blocked, report which step failed and stop. Never substitute another tool, CLI, or a new draft. Use `send_email` only for an explicitly requested direct send without a saved draft. Preserve its request_id.
+
+- For `queued` immediately show job_id, From, all recipients, subject, attachments and due_at in the owner's time zone. Say «В очереди», explain «Отмени» and «Поправь» during the 30-second window, then end the turn. Acknowledge sending only on evidence.
+- For a lost result or «Ушло?» call `list_outbox` with account and job_id or the original draft_ref. On older versions match the exact Message-ID. Check Sent by Message-ID for an uncertain or missing receipt. A remaining draft or an empty search proves neither success nor failure. Report any uncertainty and never resend automatically.
+- For `finished` report SMTP acceptance and the actual accepted addresses. For `partial` distinguish accepted and refused. Report pending, stopped or failed states as returned. Never claim delivery to an inbox from SMTP acceptance alone.
+
+Use `cancel_send` to cancel. For edits to queued mail, immediately use `edit_queued_email`, even if details of the correction still need clarification. Show the resulting draft and wait for a new send request.
 
 ## Deletion and cleanup
 

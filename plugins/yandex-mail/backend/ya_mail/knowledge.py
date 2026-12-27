@@ -314,7 +314,7 @@ def lookup(client, account, query):
     }
 
 
-def guard(client, account, msg):
+def guard(client, account, msg, *, reply_recipient=None):
     index_sent(client, account)
     catalog = folders.catalog(client, account.email)
     with database() as db:
@@ -337,7 +337,8 @@ def guard(client, account, msg):
             risks.append(
                 f"При поиске по имени нашлось несколько вариантов. Выбрано: {addr}"
             )
-        if addr not in trusted:
+        # A reviewed direct reply is a one-message exception, never a trusted contact.
+        if addr not in trusted and addr != reply_recipient:
             risks.append(f"Новый адрес: {addr}")
         for c in known:
             other = c["address"]

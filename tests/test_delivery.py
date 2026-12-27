@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import json
 import subprocess
 import sys
@@ -11,7 +12,6 @@ import pytest
 from conftest import consent
 from mcp import types
 from mcp.shared.memory import create_connected_server_and_client_session
-
 from ya_mail import accounts, delivery, mail, outbox, server
 
 
@@ -55,6 +55,10 @@ def test_cancel_at_29_edit_wait_and_fresh_send(env, monkeypatch):
     )
     assert server.edit_queued_email(acc.email, job) == draft
     assert enqueue(acc, key=key)["state"] == "edited"
+    assert (
+        draft["send_draft"]["expected"]["sha256"]
+        == hashlib.sha256(box.data["Drafts"][draft["ref"]["uid"]]).hexdigest()
+    )
     second = server.edit_queued_email(acc.email, job, subject="Ещё одна правка")
     assert second["ref"] != draft["ref"] and second["subject"] == "Ещё одна правка"
     with pytest.raises(accounts.Problem, match="заменён"):
@@ -154,6 +158,123 @@ def test_interactive_recipient_guard_binds_exact_content(env):
             assert (
                 await session.call_tool("send_draft", {"ref": ref.model_dump()})
             ).isError
+
+    asyncio.run(check())
+    assert not server.list_outbox(acc.email)
+
+
+def test_missing_form_explains_why_a_new_recipient_was_not_queued(env):
+    acc, _ = env
+    draft = server.create_draft(
+        acc.email,
+        outbox.Letter(to=["new@example.org"], subject="Test", text="Hello"),
+    )
+
+    async def check():
+        async with create_connected_server_and_client_session(server.mcp) as session:
+            result = await session.call_tool("send_draft", {"ref": draft["ref"]})
+            assert result.isError
+            assert "форм" in result.content[0].text and "MCP" in result.content[0].text
+            assert "не запланирована" in result.content[0].text
+
+    asyncio.run(check())
+    assert not server.list_outbox(acc.email)
+
+
+def test_check_after_lost_response_matches_exact_draft_without_resending(env):
+    acc, _ = env
+    letter = outbox.Letter(to=["peer@example.org"], subject="Test", text="Hello")
+    first, other = [
+        mail.Ref(**server.create_draft(acc.email, letter)["ref"]) for _ in range(2)
+    ]
+    job = asyncio.run(server.send_draft(first, consent()))
+    assert not server.list_outbox(acc.email, draft_ref=other)
+    assert server.list_outbox(acc.email, draft_ref=first) == [job]
+    assert not server.list_outbox(acc.email, uuid4(), draft_ref=first)
+    server.cancel_send(acc.email, job["job_id"])
+    assert server.list_outbox(acc.email, draft_ref=first)[0]["state"] == "stopped"
+    assert len(server.list_outbox(acc.email)) == 1
+
+
+def test_mcp_draft_preview_binds_the_actual_send_and_replay(env):
+    acc, _ = env
+
+    async def check():
+        prompts = []
+
+        async def answer(_, params):
+            prompts.append(params.message)
+            return types.ElicitResult(
+                action="accept", content={"send_to_these_addresses": True}
+            )
+
+        async with create_connected_server_and_client_session(
+            server.mcp, elicitation_callback=answer
+        ) as session:
+            reply = await session.call_tool(
+                "create_draft",
+                {
+                    "account": acc.email,
+                    "letter": {
+                        "to": ["buyer@example.net"],
+                        "cc": ["copy@example.org"],
+                        "bcc": ["blind@example.org"],
+                        "subject": "Проба",
+                        "text": "Добрый день!",
+                        "attachments": [
+                            {"name": "quote.pdf", "content_base64": "YQ=="}
+                        ],
+                    },
+                },
+            )
+            assert not reply.isError and not server.list_outbox(acc.email)
+            draft = json.loads(reply.content[0].text)
+            args = draft["send_draft"]
+            assert args["ref"] == draft["ref"]
+            expected = args["expected"]
+            assert expected["to"] == ["buyer@example.net"]
+            assert expected["cc"] == ["copy@example.org"]
+            assert expected["bcc"] == ["blind@example.org"]
+            assert expected["subject"] == "Проба"
+            assert expected["attachments"] == ["quote.pdf"]
+            assert "Добрый день!" not in str(args)
+            for change in [
+                {"bcc": []},
+                {"to": ["other@example.org"]},
+                {"subject": "X"},
+            ]:
+                bad = await session.call_tool(
+                    "send_draft", dict(args, expected=expected | change)
+                )
+                assert bad.isError and not server.list_outbox(acc.email)
+            assert not prompts
+            sent = await session.call_tool("send_draft", args)
+            assert (
+                not sent.isError
+                and json.loads(sent.content[0].text)["state"] == "queued"
+            )
+            replay = await session.call_tool("send_draft", args)
+            assert replay.content == sent.content
+            assert len(prompts) == 1
+
+    asyncio.run(check())
+    assert len(server.list_outbox(acc.email)) == 1
+
+
+def test_draft_changed_between_preview_and_send_is_never_queued(env):
+    acc, box = env
+    draft = server.create_draft(
+        acc.email, outbox.Letter(to=["new@example.org"], subject="Test", text="Hello")
+    )
+    ref = mail.Ref(**draft["ref"])
+    box.data[ref.folder][ref.uid] = box.data[ref.folder][ref.uid].replace(
+        b"Hello", b"Changed"
+    )
+
+    async def check():
+        async with create_connected_server_and_client_session(server.mcp) as session:
+            result = await session.call_tool("send_draft", draft["send_draft"])
+            assert result.isError and "измен" in result.content[0].text
 
     asyncio.run(check())
     assert not server.list_outbox(acc.email)
