@@ -7,7 +7,7 @@ import socket
 import subprocess
 import sys
 import time
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from http.client import HTTPConnection
 from pathlib import Path
 from threading import Thread
@@ -259,23 +259,30 @@ def test_standalone_process_serves_local_api_without_dependencies_or_logs(tmp_pa
     ) as proc:
         try:
             deadline = time.monotonic() + 8
-            while time.monotonic() < deadline and proc.poll() is None:
-                conn = HTTPConnection(host, port, timeout=0.5)
-                try:
-                    conn.request(
-                        "POST",
-                        API,
-                        json.dumps(GET),
-                        {"Content-Type": "application/json"},
+            while time.monotonic() < deadline:
+                if proc.poll() is not None:
+                    pytest.fail(
+                        f"relay exited with {proc.returncode}: {proc.stderr.read(2048)!r}"
                     )
-                    assert conn.getresponse().status == 404
+                conn = HTTPConnection(host, port, timeout=2)
+                try:
+                    conn.connect()
                     break
                 except (ConnectionRefusedError, TimeoutError):
-                    time.sleep(0.05)
-                finally:
                     conn.close()
+                    time.sleep(0.05)
             else:
-                pytest.fail("relay did not serve a local request")
+                pytest.fail("relay did not start listening within 8 seconds")
+            # Only retry the connection. Retrying a slow response queues
+            # extra requests on the single-threaded relay.
+            with closing(conn):
+                conn.sock.settimeout(5)
+                conn.request(
+                    "POST", API, json.dumps(GET), {"Content-Type": "application/json"}
+                )
+                response = conn.getresponse()
+                assert response.status == 404
+                assert json.load(response) == {"ok": False}
         finally:
             if proc.poll() is None:
                 proc.terminate()
