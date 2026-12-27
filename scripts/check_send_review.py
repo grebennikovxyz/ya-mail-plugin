@@ -11,7 +11,8 @@ from pathlib import Path
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from playwright.sync_api import expect, sync_playwright
 
-SITE = "https://ya-ma.invalid/ya-ma/approve/"
+SITE = "https://ya-ma-approve.grebennikov.xyz/ya-ma/approve/"
+CATALOG = "https://plugins.grebennikov.xyz/ya-ma/approve/"
 ROOT = Path(__file__).resolve().parents[1] / "deploy" / "send-review"
 ASSETS = {"": "index.html", "app.js": "app.js", "style.css": "style.css"}
 DEVICE = secrets.token_hex(16)
@@ -52,7 +53,7 @@ class Relay:
 
     def route(self, route):
         req = route.request
-        name = req.url.removeprefix(SITE)
+        name = req.url.removeprefix(SITE).removeprefix(CATALOG)
         if req.method == "GET" and name in ASSETS:
             path = ROOT / ASSETS[name]
             if path.is_file():
@@ -147,6 +148,12 @@ def exercise(context, device, shots):
 
     pairing_key = AESGCM.generate_key(bit_length=256)
     pair_url = relay.prepare(pairing_key, {"kind": "pair"})
+    # A misplaced copy of the frontend must stop before opening storage or the API.
+    page.goto(pair_url.replace(SITE, CATALOG))
+    expect(page).to_have_url(CATALOG)
+    expect(page.get_by_role("alert")).to_be_visible(timeout=2000)
+    assert not relay.requests and not relay.unexpected
+    assert page.evaluate("indexedDB.databases().then(items => items.length)") == 0
     # Alter only a padding bit: tolerant base64 decoders still return the same key.
     alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
     page.goto(pair_url[:-1] + alphabet[alphabet.index(pair_url[-1]) + 1])

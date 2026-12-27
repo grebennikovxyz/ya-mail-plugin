@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 API = "/ya-ma/approve/api"
-ORIGIN = "https://plugins.grebennikov.xyz"
+ORIGIN = "https://ya-ma-approve.grebennikov.xyz"
 TTL = 600
 MAX_BOX = 4 * 1024 * 1024
 MAX_ANSWER = 4096
@@ -76,14 +76,12 @@ class Relay(HTTPServer):
         address,
         *,
         clock=time.monotonic,
-        origin=ORIGIN,
         max_items=256,
         max_bytes=32 * 1024 * 1024,
         rate=60,
     ):
         super().__init__(address, Handler)
         self.clock = clock
-        self.origin = origin or f"http://{self.server_address[0]}:{self.server_port}"
         self.max_items = max_items
         self.max_bytes = max_bytes
         self.reviews: dict[str, Review] = {}
@@ -180,7 +178,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.respond(429)
         if self.path != API:
             return self.respond(404)
-        if self.headers.get_all("Origin", []) not in ([], [self.server.origin]):
+        if self.headers.get_all("Origin", []) not in ([], [ORIGIN]):
             return self.respond(403)
         types = self.headers.get_all("Content-Type", [])
         if len(types) != 1 or self.headers.get_content_type() != "application/json":

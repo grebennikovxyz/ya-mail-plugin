@@ -1,54 +1,63 @@
-# server context for plugins.grebennikov.xyz only.
-location = /ya-ma/approve/api {
+# Include in http after limits.nginx. TLS terminates at the trusted ingress.
+server {
+    listen 80;
+    server_name ya-ma-approve.grebennikov.xyz;
     access_log off;
     error_log /dev/null crit;
-    if ($request_method != POST) { return 405; }
-    if ($request_uri != /ya-ma/approve/api) { return 404; }
-    if ($http_transfer_encoding != "") { return 400; }
-    limit_req zone=ya_ma_review_rate burst=20 nodelay;
-    limit_req_status 429;
-    limit_conn ya_ma_review_connections 8;
-    limit_conn_status 429;
+    absolute_redirect off;
+    if ($http_host != ya-ma-approve.grebennikov.xyz) { return 404; }
 
-    # Buffer the full body in RAM before the single-process handler sees it.
-    client_max_body_size 4097k;
-    client_body_buffer_size 5m;
-    client_body_in_file_only off;
-    client_body_timeout 10s;
-    proxy_request_buffering on;
-    proxy_buffering off;
-    proxy_max_temp_file_size 0;
-    proxy_cache off;
-    proxy_next_upstream off;
-    proxy_pass_request_headers off;
-    proxy_set_header Content-Type $http_content_type;
-    proxy_set_header Origin $http_origin;
-    proxy_connect_timeout 2s;
-    proxy_send_timeout 6s;
-    proxy_read_timeout 6s;
-    resolver 127.0.0.11 valid=10s ipv6=off;
-    set $review_upstream ya-ma-relay:8788;
-    proxy_pass http://$review_upstream;
-
-    proxy_hide_header Cache-Control;
-    add_header Cache-Control no-store always;
-    add_header Content-Security-Policy "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'" always;
-    add_header Referrer-Policy no-referrer always;
-    add_header X-Content-Type-Options nosniff always;
-    add_header X-Frame-Options DENY always;
-}
-
-location ^~ /ya-ma/approve/ {
-    access_log off;
-    error_log /dev/null crit;
-    if ($request_method !~ ^(GET|HEAD)$) { return 405; }
-    if ($uri !~ "^/ya-ma/approve/(index\.html|app\.js|style\.css)?$") { return 404; }
-    alias /usr/share/nginx/html/plugins.grebennikov.xyz/send-review/current/;
-    index index.html;
-    autoindex off;
     add_header Cache-Control no-store always;
     add_header Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'" always;
     add_header Referrer-Policy no-referrer always;
     add_header X-Content-Type-Options nosniff always;
     add_header X-Frame-Options DENY always;
+    add_header Cross-Origin-Opener-Policy same-origin always;
+    add_header Cross-Origin-Resource-Policy same-origin always;
+    add_header Origin-Agent-Cluster "?1" always;
+
+    location / { return 404; }
+
+    location ^~ /ya-ma/approve/ {
+        if ($request_uri !~ "^/ya-ma/approve/(index\.html|app\.js|style\.css)?$") { return 404; }
+        if ($request_method !~ ^(GET|HEAD)$) { return 405; }
+        alias /usr/share/nginx/html/ya-ma-approve.grebennikov.xyz/send-review/current/;
+        index index.html;
+        autoindex off;
+    }
+
+    location = /ya-ma/approve/api {
+        if ($request_method != POST) { return 405; }
+        if ($request_uri != /ya-ma/approve/api) { return 404; }
+        if ($http_transfer_encoding != "") { return 400; }
+        limit_req zone=ya_ma_review_rate burst=20 nodelay;
+        limit_req_status 429;
+        limit_conn ya_ma_review_connections 8;
+        limit_conn_status 429;
+
+        # Buffer the full body in RAM before the single-process handler sees it.
+        client_max_body_size 4097k;
+        client_body_buffer_size 5m;
+        client_body_in_file_only off;
+        client_body_timeout 10s;
+        proxy_request_buffering on;
+        proxy_buffering off;
+        proxy_max_temp_file_size 0;
+        proxy_cache off;
+        proxy_next_upstream off;
+        proxy_pass_request_headers off;
+        proxy_set_header Content-Type $http_content_type;
+        proxy_set_header Origin $http_origin;
+        proxy_connect_timeout 2s;
+        proxy_send_timeout 6s;
+        proxy_read_timeout 6s;
+        resolver 127.0.0.11 valid=10s ipv6=off;
+        set $review_upstream ya-ma-relay:8788;
+        proxy_pass http://$review_upstream;
+
+        proxy_hide_header Cache-Control;
+        proxy_hide_header Set-Cookie;
+        proxy_hide_header Access-Control-Allow-Origin;
+        proxy_hide_header Access-Control-Allow-Credentials;
+    }
 }

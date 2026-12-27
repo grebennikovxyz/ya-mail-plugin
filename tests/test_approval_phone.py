@@ -15,7 +15,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from ya_mail import accounts
 from ya_mail import approval_phone as phone
 
-FORM = "https://plugins.grebennikov.xyz/ya-ma/approve/"
+FORM = "https://ya-ma-approve.grebennikov.xyz/ya-ma/approve/"
 KEY = bytes(range(32))
 NOW = 1900000000
 ID = "a" * 32
@@ -99,7 +99,7 @@ def relay(monkeypatch, tmp_path):
     relay = Relay()
 
     def intercept(connection, method, url, body, headers):
-        assert connection.host == "plugins.grebennikov.xyz"
+        assert connection.host == "ya-ma-approve.grebennikov.xyz"
         assert method == "POST" and url == "/ya-ma/approve/api"
         assert headers["Content-Type"] == "application/json"
         connection.payload = json.loads(body)

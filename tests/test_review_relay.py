@@ -16,7 +16,7 @@ import pytest
 
 RELAY = Path(__file__).resolve().parents[1] / "deploy/send-review/relay.py"
 API = "/ya-ma/approve/api"
-ORIGIN = "https://plugins.grebennikov.xyz"
+ORIGIN = "https://ya-ma-approve.grebennikov.xyz"
 IDENT = "abcdef01" * 4
 REPLY = secrets.token_urlsafe(32)
 DROP = secrets.token_urlsafe(32)
@@ -106,6 +106,8 @@ def test_identical_retries_cannot_replace_or_extend_a_review():
         ({"method": "GET"}, 405),
         ({"method": "OPTIONS"}, 405),
         ({"Origin": "null"}, 403),
+        ({"Origin": "https://plugins.grebennikov.xyz"}, 403),
+        ({"Origin": "http://ya-ma-approve.grebennikov.xyz"}, 403),
         ({"Origin": ORIGIN + ".invalid"}, 403),
         ({"Content-Type": "text/plain"}, 415),
         ({"Content-Type": "application/jsonp"}, 415),
@@ -280,3 +282,16 @@ def test_standalone_process_serves_local_api_without_dependencies_or_logs(tmp_pa
             stdout, stderr = proc.communicate(timeout=5)
     assert stdout == stderr == b""
     assert not list(tmp_path.iterdir())
+
+
+def test_catalog_cannot_read_answer_or_discard_a_cli_request():
+    with relay() as request:
+        assert request(PUT)[0] == 200
+        for operation in (GET, ANSWER, POLL, DELETE):
+            assert (
+                request(operation, Origin="https://plugins.grebennikov.xyz")[0] == 403
+            )
+        assert request(POLL) == (200, {"box": None})
+        assert request(ANSWER, Origin=ORIGIN)[0] == 200
+        assert request(POLL) == (200, {"box": ANSWER["box"]})
+        assert request(DELETE)[0] == 200

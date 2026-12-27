@@ -37,12 +37,14 @@ def exercise(browser, relay):
         if url.startswith(phone.FORM) and file in ("", "app.js", "style.css"):
             request.fulfill(path=ASSETS / (file or "index.html"))
         elif url == phone.FORM + "api":
+            origin = request.request.header_value("origin")
+            assert origin == "https://" + phone.HOST
             conn = HTTPConnection("127.0.0.1", relay.server_port, timeout=5)
             conn.request(
                 "POST",
                 phone.PATH + "api",
                 request.request.post_data_buffer,
-                {"Origin": "https://" + phone.HOST, "Content-Type": "application/json"},
+                {"Origin": origin, "Content-Type": "application/json"},
             )
             result = conn.getresponse()
             request.fulfill(
@@ -192,7 +194,6 @@ def main():
                 "127.0.0.1", relay.server_port, timeout=timeout
             ),
         ),
-        patch.object(phone, "FORM", "https://example.invalid/ya-ma/approve/"),
         sync_playwright() as play,
     ):
         Thread(target=relay.serve_forever, daemon=True).start()

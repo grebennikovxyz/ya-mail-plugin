@@ -20,7 +20,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from . import accounts
 from .accounts import Problem
 
-HOST = "plugins.grebennikov.xyz"
+HOST = "ya-ma-approve.grebennikov.xyz"
 PATH = "/ya-ma/approve/"
 FORM = f"https://{HOST}{PATH}"
 TTL = 600

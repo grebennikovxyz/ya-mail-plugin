@@ -255,7 +255,8 @@
     const current = () => generation === version;
     show("Проверяем ссылку…");
     try {
-      if (window.top !== window || !isSecureContext || !crypto.subtle) throw Error();
+      if (location.origin !== "https://ya-ma-approve.grebennikov.xyz" ||
+          window.top !== window || !isSecureContext || !crypto.subtle) throw Error();
       const pair = /^pair\.([a-f0-9]{32})\.([A-Za-z0-9_-]{43})$/.exec(fragment);
       const open = /^open\.([a-f0-9]{32})\.([a-f0-9]{32})$/.exec(fragment);
       if (!open && (!pair || !secret.test(pair[2]))) return fail("Откройте полную ссылку из Ya-Ma.");
