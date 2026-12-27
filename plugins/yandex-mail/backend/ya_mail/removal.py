@@ -394,7 +394,7 @@ def cleanup(acc, role, days, connect=mailbox, *, preview=False):
                         role == "drafts"
                         and db.execute(
                             """SELECT 1 FROM delivery_jobs WHERE email=? AND draft_ref=?
-                        AND state IN ('queued','dispatching','stopped','saving_draft','uncertain')
+                        AND state IN ('awaiting_confirmation','queued','dispatching','stopped','saving_draft','uncertain')
                         UNION ALL SELECT 1 FROM draft_origins WHERE email=? AND ref=? AND protected>0
                         UNION ALL SELECT 1 FROM revisions WHERE email=? AND folder=? AND validity=? AND uid=? AND result IS NULL
                         UNION ALL SELECT 1 FROM delivery_jobs WHERE email=? AND state='saving_draft'

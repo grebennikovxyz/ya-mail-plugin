@@ -1,0 +1,25 @@
+name: ya-ma-send-review
+services:
+  ya-ma-relay:
+    image: python:3.13-slim
+    command: ["python", "-I", "-S", "-B", "/app/relay.py", "--bind", "0.0.0.0"]
+    user: "65534:65534"
+    read_only: true
+    volumes:
+      - ./relay.py:/app/relay.py:ro
+    networks: [review]
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+    memswap_limit: 128m
+    pids_limit: 16
+    ulimits:
+      core: 0
+    logging:
+      driver: none
+
+networks:
+  review:
+    name: ya-ma-send-review
+    internal: true

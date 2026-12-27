@@ -1,0 +1,3 @@
+# http context, once per nginx. Do not use client-supplied forwarded addresses.
+limit_req_zone $server_name zone=ya_ma_review_rate:1m rate=30r/s;
+limit_conn_zone $server_name zone=ya_ma_review_connections:1m;

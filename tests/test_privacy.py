@@ -86,9 +86,12 @@ def test_imap_evidence_ranks_contacts_but_never_authorizes_sending(env, move):
     draft = mail.Ref(**server.prepare_reply(reply, "Ответ")["ref"])
     ctx = consent()
     ctx.elicit.return_value = SimpleNamespace(action="decline", data=None)
-    with pytest.raises(accounts.Problem, match="не запланирована"):
-        asyncio.run(server.send_draft(draft, ctx))
-    assert not server.list_outbox(acc.email)
+    rejected = asyncio.run(server.send_draft(draft, ctx))
+    assert (
+        rejected["state"] == "stopped"
+        and "не запланирована" in rejected["result"]["error"]
+    )
+    assert server.list_outbox(acc.email) == [rejected]
 
 
 def test_pre_upgrade_partial_send_is_not_proof_of_trust(env):

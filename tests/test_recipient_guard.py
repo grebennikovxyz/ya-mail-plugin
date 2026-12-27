@@ -6,15 +6,13 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
-from conftest import consent
+from conftest import consent, sign_review
 from mcp.shared.memory import create_connected_server_and_client_session
 from test_cleanup_memory import message, roles
 from ya_mail import accounts, delivery, mail, outbox, server
 
 
-def test_local_mcp_first_reply_after_review_queues_once_without_a_form(
-    env, monkeypatch
-):
+def test_local_mcp_first_reply_after_one_verified_host_confirmation(env, monkeypatch):
     acc, box = env
     monkeypatch.setattr(server, "interactive", True)
     now = [1_800_000_000]
@@ -31,7 +29,20 @@ def test_local_mcp_first_reply_after_review_queues_once_without_a_form(
     )
 
     async def check():
-        async with create_connected_server_and_client_session(server.mcp) as session:
+        from mcp import types
+
+        prompts = []
+
+        async def owner(_, params):
+            prompts.append(params.message)
+            return types.ElicitResult(
+                action="accept",
+                content={"owner_signature": sign_review(params.message)},
+            )
+
+        async with create_connected_server_and_client_session(
+            server.mcp, elicitation_callback=owner
+        ) as session:
             result = await session.call_tool(
                 "prepare_reply", {"ref": source.model_dump(), "text": "Ответ"}
             )
@@ -49,6 +60,7 @@ def test_local_mcp_first_reply_after_review_queues_once_without_a_form(
                 "list_outbox", {"account": acc.email, "draft_ref": draft["ref"]}
             )
             assert json.loads(status.content[0].text)["job_id"] == receipt["job_id"]
+            assert len(prompts) == 1 and "Ответ" in prompts[0]
             return args
 
     args = asyncio.run(check())
@@ -108,6 +120,9 @@ def test_reopen_existing_reply_only_restores_send_arguments_for_a_full_match(env
     ],
 )
 def test_preview_cannot_authorize_other_recipients_or_clients(env, monkeypatch, risk):
+    from ya_mail import approval_local
+
+    monkeypatch.setattr(approval_local, "desktop", lambda: True)
     acc, box = env
     monkeypatch.setattr(server, "interactive", risk != "remote")
     peer = "buyer@printing.example"
@@ -147,10 +162,18 @@ def test_preview_cannot_authorize_other_recipients_or_clients(env, monkeypatch, 
     async def check():
         async with create_connected_server_and_client_session(server.mcp) as session:
             result = await session.call_tool("send_draft", args)
-            assert result.isError
+            if risk == "remote":
+                assert result.isError
+            else:
+                assert (
+                    json.loads(result.content[0].text)["state"]
+                    == "awaiting_confirmation"
+                )
 
     asyncio.run(check())
-    assert not server.list_outbox(acc.email)
+    assert all(
+        job["state"] == "awaiting_confirmation" for job in server.list_outbox(acc.email)
+    )
 
 
 def test_known_reply_similar_domain_and_account_isolation(env):
@@ -166,14 +189,18 @@ def test_known_reply_similar_domain_and_account_isolation(env):
     ref = mail.Ref(**server.prepare_reply(original, "Ответ")["ref"])
     ctx = consent()
     assert asyncio.run(server.send_draft(ref, ctx))["state"] == "queued"
-    ctx.elicit.assert_not_called()
+    ctx.elicit.assert_awaited_once()
+    assert "Новый адрес" not in ctx.elicit.call_args.args[0]
     lookalike = outbox.Letter(
         to=["buyer@printlng.example"], subject="Расчёт", text="Текст"
     )
     deny = consent()
     deny.elicit.return_value = SimpleNamespace(action="decline", data=None)
-    with pytest.raises(accounts.Problem, match="не запланирована"):
-        asyncio.run(server.send_email(acc.email, uuid4(), lookalike, deny))
+    refused = asyncio.run(server.send_email(acc.email, uuid4(), lookalike, deny))
+    assert (
+        refused["state"] == "stopped"
+        and "не запланирована" in refused["result"]["error"]
+    )
     prompt = deny.elicit.call_args.args[0]
     assert "buyer@printing.example" in prompt and "buyer@printlng.example" in prompt
     other = accounts.Account("other@example.org", "read", "fixture")

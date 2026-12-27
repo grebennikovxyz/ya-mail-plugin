@@ -9,7 +9,7 @@ from unittest.mock import MagicMock
 from uuid import uuid4
 
 import pytest
-from conftest import consent
+from conftest import consent, sign_review
 from mcp import types
 from mcp.shared.memory import create_connected_server_and_client_session
 from ya_mail import accounts, delivery, mail, outbox, server
@@ -148,7 +148,7 @@ def test_interactive_recipient_guard_binds_exact_content(env):
         changed.replace_header("To", "replacement@example.org")
         box.data[ref.folder][ref.uid] = changed.as_bytes()
         return types.ElicitResult(
-            action="accept", content={"send_to_these_addresses": True}
+            action="accept", content={"owner_signature": sign_review(params.message)}
         )
 
     async def check():
@@ -205,7 +205,8 @@ def test_mcp_draft_preview_binds_the_actual_send_and_replay(env):
         async def answer(_, params):
             prompts.append(params.message)
             return types.ElicitResult(
-                action="accept", content={"send_to_these_addresses": True}
+                action="accept",
+                content={"owner_signature": sign_review(params.message)},
             )
 
         async with create_connected_server_and_client_session(
@@ -298,7 +299,12 @@ delivery.current = lambda email, access: accounts.Account(email, 'send', 'fixtur
 smtp = Mock()
 smtp.send_message.return_value = {}
 outbox.outgoing = lambda a: nullcontext(smtp)
-delivery.run(sys.argv[2])
+try:
+    delivery.run(sys.argv[2])
+except Exception:
+    import traceback
+    (accounts.DATA / "worker-error.txt").write_text(traceback.format_exc(), encoding="utf-8")
+    raise
 """,
         encoding="utf-8",
     )
@@ -319,6 +325,9 @@ delivery.spawn(sys.argv[3])
     assert record(job)["state"] == "queued"
     until = time.monotonic() + 50
     while time.monotonic() < until:
+        error = tmp_path / "worker-error.txt"
+        if error.exists():
+            pytest.fail(error.read_text(encoding="utf-8"))
         row = record(job)
         if row["state"] == "finished":
             break

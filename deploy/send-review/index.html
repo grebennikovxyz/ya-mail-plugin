@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="ru" translate="no">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="format-detection" content="telephone=no,email=no,address=no">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; form-action 'none'; base-uri 'none'">
+  <title>Подтверждение · Ya-Ma</title>
+  <script src="./app.js"></script>
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <main>
+    <header>
+      <div class="brand">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <rect x="2" y="4" width="20" height="16" rx="3"/>
+          <path d="m3 6 8 6a2 2 0 0 0 2 0l8-6"/>
+        </svg>
+        Ya-Ma
+      </div>
+      <div id="clock" hidden>Осталось <span role="timer"></span></div>
+    </header>
+    <h1 tabindex="-1">Проверяем ссылку…</h1>
+    <p role="status"></p>
+    <p role="alert" hidden></p>
+    <div id="content"></div>
+    <div id="actions"></div>
+    <noscript>Для подтверждения включите JavaScript и откройте ссылку ещё раз.</noscript>
+  </main>
+</body>
+</html>

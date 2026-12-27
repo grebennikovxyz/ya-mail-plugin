@@ -237,6 +237,10 @@ def database():
                 request TEXT NOT NULL, digest TEXT NOT NULL, state TEXT NOT NULL, due REAL,
                 mime BLOB, preview TEXT NOT NULL, sources TEXT NOT NULL, draft_ref TEXT,
                 result TEXT, started INTEGER NOT NULL DEFAULT 0, UNIQUE(email,request));
+            CREATE TABLE IF NOT EXISTS send_reviews(
+                job TEXT PRIMARY KEY REFERENCES delivery_jobs(id) ON DELETE CASCADE,
+                expires INTEGER NOT NULL, revision TEXT NOT NULL, digest TEXT NOT NULL,
+                ticket TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS draft_origins(
                 email TEXT REFERENCES accounts(email) ON DELETE CASCADE, ref TEXT PRIMARY KEY,
                 sources TEXT NOT NULL, protected INTEGER NOT NULL);

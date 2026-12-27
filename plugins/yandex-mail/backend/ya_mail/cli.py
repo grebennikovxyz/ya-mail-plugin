@@ -1,6 +1,8 @@
 import argparse
+import asyncio
 import json
 import sys
+from uuid import UUID
 
 from . import clients, lazy_cli, wizard
 from .accounts import Problem, forget, profiles, retry_vault_cleanup
@@ -78,6 +80,26 @@ def main():
     )
     config.add_argument("origin")
     actions.add_parser("status", help="Подключённые ящики и разрешения")
+    phone = actions.add_parser(
+        "approvals", help="Телефон владельца для подтверждения отправки"
+    )
+    phone.add_argument("operation", choices=("pair", "status", "revoke"))
+    send = actions.add_parser(
+        "send", help="Запросить отправку письма в формате JSON из stdin"
+    )
+    send.add_argument("account")
+    send.add_argument(
+        "--request-id",
+        type=UUID,
+        required=True,
+        help="Один UUID на письмо, включая повторы",
+    )
+    status = actions.add_parser(
+        "send-status", help="Проверить ранее запрошенную отправку"
+    )
+    status.add_argument("account")
+    status.add_argument("request_id", type=UUID)
+    status.add_argument("--wait-seconds", type=int, default=0)
     actions.add_parser(
         "cleanup-keys", help="Повторить удаление старых ключей после переподключения"
     )
@@ -107,6 +129,16 @@ def main():
     )
     logout.add_argument("account")
     args = cli.parse_args()
+    if args.action in ("approvals", "send", "send-status"):
+        try:
+            result = send_command(args)
+        except Problem as exc:
+            print(
+                json.dumps({"status": "error", "error": str(exc)}, ensure_ascii=False)
+            )
+            raise SystemExit(1) from None
+        print(json.dumps(result, ensure_ascii=False))
+        return
     if args.action == "watch":
         from . import watch, watch_codex
 
@@ -287,6 +319,48 @@ def main():
                 print(result["warning"])
     except Problem as exc:
         cli.exit(1, f"{exc}\n")
+
+
+def send_command(args):
+    from . import approval_phone, outbox, server
+
+    if args.action == "approvals":
+        if args.operation == "pair":
+            approval_phone.pair()
+        elif args.operation == "revoke":
+            approval_phone.revoke()
+        return {"paired": bool(approval_phone.paired())}
+    if args.action == "send-status":
+        if not 0 <= args.wait_seconds <= 45:
+            raise Problem("Укажите ожидание от 0 до 45 секунд.")
+        rows = server.list_outbox(
+            args.account, request_id=args.request_id, wait_seconds=args.wait_seconds
+        )
+        if len(rows) != 1:
+            raise Problem(
+                "Заявка в этом ящике не найдена. Не повторяйте отправку с новым UUID."
+            )
+        return rows[0]
+    try:
+        raw = (
+            sys.stdin.buffer.read(40 * 1024 * 1024 + 1)
+            if hasattr(sys.stdin, "buffer")
+            else sys.stdin.read(40 * 1024 * 1024 + 1)
+        )
+        if len(raw) > 40 * 1024 * 1024:
+            raise ValueError
+        letter = outbox.Letter.model_validate_json(raw)
+    except ValueError:
+        raise Problem("Проверьте JSON письма, адресатов, текст и вложения.") from None
+    server.interactive = True
+    try:
+        return asyncio.run(
+            server.send_email(
+                args.account, args.request_id, letter, None, confirmation="link"
+            )
+        )
+    finally:
+        server.interactive = False
 
 
 if __name__ == "__main__":

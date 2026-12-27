@@ -8,22 +8,13 @@ import sys
 import time
 from contextlib import contextmanager
 from datetime import UTC, datetime
-from uuid import UUID, uuid4
+from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
-from mcp.shared.exceptions import McpError
-from pydantic import BaseModel, Field, ValidationError
-
-from . import accounts, collector_replies, folders, knowledge, mail, outbox
+from . import accounts, approval, collector_replies, folders, knowledge, mail, outbox
 from .accounts import Problem, current, database
 from .transport import mailbox
 
 WINDOW = 30
-
-
-class ConfirmAddresses(BaseModel):
-    send_to_these_addresses: bool = Field(
-        title="Запланировать отправку перечисленным адресатам"
-    )
 
 
 def preview(msg, sources=()):
@@ -64,10 +55,25 @@ def view(row):
         result.pop("edit_digest", None)
         if row["state"] == "saving_draft":
             result = {"check_drafts_for": result["check_drafts_for"]}
+    state = outbox.delivery_state(row["state"], result)
+    summary = json.loads(row["preview"])
+    if state != "awaiting_confirmation":
+        summary.pop("confirmation_url", None)
+        summary.pop("expires_at", None)
     return {
         "job_id": row["id"],
-        "state": outbox.delivery_state(row["state"], result),
-        **json.loads(row["preview"]),
+        "request_id": row["request"]
+        if not row["request"].startswith("draft:")
+        else row["id"],
+        "state": state,
+        "status": {
+            "awaiting_confirmation": "awaiting_confirmation",
+            "queued": "queued",
+            "dispatching": "queued",
+            "finished": "sent",
+        }.get(state, "error"),
+        "sent_copy": (result or {}).get("sent_copy", "unchecked"),
+        **summary,
         "due_at": datetime.fromtimestamp(row["due"], UTC).isoformat()
         if row["due"]
         else None,
@@ -118,11 +124,12 @@ def spawn(job):
 
 
 def recover():
+    approval.expire()
     with database() as db:
         ids = [
             r[0]
             for r in db.execute(
-                "SELECT id FROM delivery_jobs WHERE state IN ('queued','dispatching')"
+                "SELECT id FROM delivery_jobs WHERE state IN ('awaiting_confirmation','queued','dispatching')"
             )
         ]
     for job in ids:
@@ -131,7 +138,7 @@ def recover():
 
 def previous(db, email, request, digest):
     row = db.execute(
-        "SELECT id,state,due,digest,preview,result FROM delivery_jobs WHERE email=? AND request=?",
+        "SELECT id,request,state,due,digest,preview,result FROM delivery_jobs WHERE email=? AND request=?",
         (email, request),
     ).fetchone()
     if row:
@@ -177,9 +184,30 @@ def direct_reply(msg, original, draft, reviewed_digest):
     return None
 
 
-async def enqueue(
-    acc, request, fingerprint, msg, sources, draft, ctx, client, *, reviewed_digest=None
+async def enqueue(acc, request, *args, **kwargs):
+    # Serialize even the host prompt across concurrent clients and MCP processes.
+    lock = str(uuid5(NAMESPACE_URL, acc.email + ":" + str(request)))
+    with worker_lock(lock, prefix="request") as owner:
+        if not owner:
+            raise Problem("Запрос уже обрабатывается. Проверьте его через list_outbox.")
+        return await _enqueue(acc, request, *args, **kwargs)
+
+
+async def _enqueue(
+    acc,
+    request,
+    fingerprint,
+    msg,
+    sources,
+    draft,
+    ctx,
+    client,
+    *,
+    reviewed_digest=None,
+    local=False,
+    confirmation="auto",
 ):
+    approval.expire()
     request = str(request)
     digest = hashlib.sha256(fingerprint).hexdigest()
     sources = list({s.model_dump_json(): s for s in sources}.values())
@@ -189,9 +217,13 @@ async def enqueue(
         if draft and not found:
             outbox.ensure_available(db, draft, msg.get("Message-ID"))
     if found:
-        if found["state"] == "queued":
+        if found["state"] in ("queued", "awaiting_confirmation"):
             spawn(found["job_id"])
         return found
+    if any(len(msg.get_all(field, [])) > 1 for field in ("Subject", "Message-ID")):
+        raise Problem(
+            "В черновике повторяется тема или Message-ID. Исправьте черновик."
+        )
     if not msg.get("Message-ID"):
         msg["Message-ID"] = outbox.new_message_id(acc)
     with database() as db:
@@ -232,36 +264,43 @@ async def enqueue(
             ).fetchone()
         if earlier and earlier[0] == 2:
             risks.append("Проверьте адресатов исправленного черновика.")
-    if risks:
-        prompt = "\n".join(
-            [
-                *risks,
-                "Подтвердите адресатов для отправки через 30 секунд.",
-                json.dumps(summary, ensure_ascii=False, indent=2),
-            ]
-        )
-        try:
-            response = await ctx.elicit(prompt, ConfirmAddresses)
-        except (McpError, ValidationError) as exc:
-            raise Problem(
-                "Отправка не запланирована. Не удалось получить ответ в форме MCP "
-                "для сверки адресатов. Повторное «Да» в чате не заменяет эту форму."
-            ) from exc
-        if (
-            response.action != "accept"
-            or not response.data
-            or not response.data.send_to_these_addresses
-        ):
-            raise Problem("Отправка не запланирована.")
+    job = str(uuid4())
+    payload = msg.as_bytes()
+    review = approval.review(msg, summary, risks, job if draft else request, payload)
+    revision = accounts.connection_id(acc)
+    try:
+        ticket = await approval.authorize(ctx, review, local, confirmation)
+    except approval.Declined as exc:
+        # Persist the decision without the message. A retry (even via link)
+        # must return this same receipt instead of asking the owner again.
+        with database() as db:
+            db.execute(
+                """INSERT INTO delivery_jobs(id,email,request,digest,state,preview,sources,draft_ref,result)
+                   VALUES(?,?,?,?,'stopped',?,?,?,?)""",
+                (
+                    job,
+                    acc.email,
+                    request,
+                    digest,
+                    json.dumps(summary),
+                    json.dumps([s.model_dump() for s in sources]),
+                    draft.model_dump_json() if draft else None,
+                    json.dumps({"error": str(exc)}),
+                ),
+            )
+            return previous(db, acc.email, request, digest)
     if draft and mail.raw_message(client, draft, acc).as_bytes() != fingerprint:
         raise Problem("Черновик изменился. Откройте его снова и проверьте получателей.")
     allowed(sources)
-    job = str(uuid4())
+    if ticket:
+        summary.update(confirmation_url=ticket["url"], expires_at=review["expires"])
+    summary["mime_sha256"] = review["digest"]
     with database() as db:
         db.execute("BEGIN IMMEDIATE")
         found = previous(db, acc.email, request, digest)
         if found:
             return found
+        approval.check_connection(db, acc.email, revision)
         collector_replies.check(db, acc.email, msg, sources, draft, bound_original)
         if draft:
             outbox.ensure_available(db, draft, msg.get("Message-ID"))
@@ -273,7 +312,7 @@ async def enqueue(
                 raise Problem(
                     "Этот черновик заменён при правке. Выберите последнюю сохранённую версию."
                 )
-        if risks:
+        if risks and not ticket:
             db.executemany(
                 "DELETE FROM contact_choices WHERE email=? AND addr=?",
                 [(acc.email, a.lower()) for a in recipients],
@@ -285,13 +324,17 @@ async def enqueue(
                 acc.email,
                 request,
                 digest,
-                "queued",
-                time.time() + WINDOW,
-                msg.as_bytes(),
+                "awaiting_confirmation" if ticket else "queued",
+                None if ticket else time.time() + WINDOW,
+                payload,
                 json.dumps(summary),
                 json.dumps([s.model_dump() for s in sources]),
                 draft.model_dump_json() if draft else None,
             ),
+        )
+        db.execute(
+            "INSERT INTO send_reviews VALUES(?,?,?,?,?)",
+            (job, review["expires"], revision, review["digest"], json.dumps(ticket)),
         )
         result = view(
             db.execute("SELECT * FROM delivery_jobs WHERE id=?", (job,)).fetchone()
@@ -350,17 +393,19 @@ def stop(email, job, *, edit_patch=None):
             if (
                 state == "edited"
                 and edit_patch is not None
-                and following["state"] == "queued"
+                and following["state"] in ("queued", "awaiting_confirmation")
                 and duplicate_edit(result, edit_patch)
             ):
                 # Retrying the completed edit must not cancel a later explicit send.
                 break
             job = following[0]
-        if state == "queued":
+        if state in ("awaiting_confirmation", "queued"):
             db.execute(
-                "UPDATE delivery_jobs SET state='stopped',due=NULL WHERE id=?",
-                (str(job),),
+                """UPDATE delivery_jobs SET state='stopped',due=NULL,
+                   mime=CASE WHEN state='awaiting_confirmation' AND ? THEN NULL ELSE mime END WHERE id=?""",
+                (edit_patch is None, str(job)),
             )
+            db.execute("DELETE FROM send_reviews WHERE job=?", (job,))
             state = "stopped"
         elif job == requested and state not in (
             "stopped",
@@ -390,14 +435,61 @@ def forget_stopped_copy(email, job):
     return {"job_id": str(job), "state": "stopped", "copy_removed": True}
 
 
-def listing(email, job=None, draft_ref=None):
+def sent_copy(email, message_id):
+    # SMTP acceptance and the provider's IMAP archive are independent. Never APPEND or resend here.
+    with mailbox(current(email)) as client:
+        name = folders.verified_role(client, "sent")
+        if not name:
+            return "unavailable"
+        folders.allow(email, name, client)
+        info = client.select_folder(name, readonly=True)
+        last = info[b"UIDNEXT"] - 1
+        if last < 1:
+            return "not_found"
+        # Yandex does not consistently support SEARCH HEADER. Check the most recent
+        # UID range with bounded PEEK, so a delayed copy can be rechecked later.
+        lo = max(1, last - 99)
+        rows = client.fetch(f"{lo}:{last}", [mail.HEADER_PEEK, "FLAGS"])
+        for row in rows.values():
+            if any(f.lower() == rb"\deleted" for f in row.get(b"FLAGS", ())):
+                continue
+            header = mail.fetched_headers(row)
+            if list(map(str, header.get_all("Message-ID", []))) == [message_id] and [
+                a.lower() for a in outbox.header_addresses(header, "From")
+            ] == [email]:
+                folders.allow(email, name, client)
+                return "saved"
+        return "not_found"
+
+
+def verify_sent(email, receipt):
+    if receipt["sent_copy"] == "saved":
+        return
+    try:
+        status = sent_copy(email, receipt["message_id"])
+    except Exception:  # noqa: BLE001 - An IMAP read cannot undo SMTP acceptance.
+        status = "unavailable"
+    receipt["sent_copy"] = status
+    receipt["result"]["sent_copy"] = status
+    with database() as db:
+        db.execute(
+            """UPDATE delivery_jobs SET result=json_set(result,'$.sent_copy',?)
+                     WHERE email=? AND id=? AND state=? AND
+                     json_extract(result,'$.sent_copy') IS NOT 'saved'""",
+            (status, email, receipt["job_id"], receipt["state"]),
+        )
+
+
+def listing(email, job=None, draft_ref=None, request_id=None):
+    approval.expire()
     draft = draft_ref.model_dump_json() if draft_ref else None
     with database() as db:
         rows = db.execute(
-            """SELECT id,state,due,preview,result,sources FROM delivery_jobs
+            """SELECT id,request,state,due,preview,result,sources FROM delivery_jobs
                WHERE email=? AND (? IS NULL OR id=?) AND (? IS NULL OR draft_ref=?)
+               AND (? IS NULL OR request=? OR (request LIKE 'draft:%' AND id=?))
                ORDER BY rowid DESC LIMIT 100""",
-            (email, job, job, draft, draft),
+            (email, job, job, draft, draft, request_id, request_id, request_id),
         ).fetchall()
     result = []
     for r in rows:
@@ -406,7 +498,14 @@ def listing(email, job=None, draft_ref=None):
         except Problem:
             result.append({"job_id": r["id"], "state": r["state"], "restricted": True})
         else:
-            result.append(view(r))
+            receipt = view(r)
+            if (job or request_id or draft) and receipt["state"] in (
+                "finished",
+                "partial",
+                "uncertain",
+            ):
+                verify_sent(email, receipt)
+            result.append(receipt)
     return result
 
 
@@ -585,6 +684,7 @@ def worker_lock(job, prefix="delivery"):
 def finish(job, state, result):
     state = outbox.delivery_state(state, result)
     with database() as db:
+        db.execute("DELETE FROM send_reviews WHERE job=?", (job,))
         db.execute(
             "UPDATE delivery_jobs SET state=?,result=?,due=NULL,mime=CASE WHEN ?='failed' THEN mime END WHERE id=?",
             (state, json.dumps(result), state, job),
@@ -654,6 +754,7 @@ def dispatch(row, last_tick, awake_tick=None):
         original = None
         with database() as db:
             db.execute("BEGIN")
+            approval.check_snapshot(db, row)
             snapshot = permissions(db)
             bound = collector_replies.check(db, row["email"], msg, sources, draft)
         acc = current(row["email"], "send")
@@ -754,6 +855,7 @@ def run(job):
     with worker_lock(job) as owner:
         if not owner:
             return
+        approval.wait(job)
         with database() as db:
             row = db.execute(
                 "SELECT * FROM delivery_jobs WHERE id=?", (job,)

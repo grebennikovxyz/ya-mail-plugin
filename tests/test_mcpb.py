@@ -33,6 +33,7 @@ def release(tmp_path_factory):
     (root / "docs").mkdir()
     for name in (
         "docs/clients.md",
+        "docs/send-approval.md",
         "pyproject.toml",
         "gemini-extension.json",
         "LICENSE",
@@ -55,6 +56,11 @@ def release(tmp_path_factory):
 
 
 def test_mcpb_contains_portable_node_launcher_and_only_distributable_files(release):
+    with ZipFile(release / f"yandex-mail-{VERSION}.zip") as portable:
+        assert (
+            portable.read("docs/send-approval.md")
+            == (ROOT / "docs/send-approval.md").read_bytes()
+        )
     bundle = release / f"yandex-mail-{VERSION}.mcpb"
     assert bundle.is_file()
     plugin = ROOT / "plugins/yandex-mail"

@@ -1202,7 +1202,7 @@
     ]
   },
   "send_email": {
-    "description": "Queue an explicitly requested letter, with a 30-second undo window. Retry with the same request_id.",
+    "description": "Request owner review of this letter. In Dot/CLI use confirmation=link. Reuse request_id.",
     "fields": [
       {
         "name": "account",
@@ -1218,11 +1218,20 @@
         "name": "letter",
         "type": "object",
         "required": true
+      },
+      {
+        "name": "confirmation",
+        "type": "string",
+        "options": [
+          "auto",
+          "link"
+        ],
+        "default": "auto"
       }
     ]
   },
   "send_draft": {
-    "description": "Send the exact saved draft via SMTP after a 30-second undo window.",
+    "description": "Send the exact saved draft with one owner review and a 30-second undo window.",
     "fields": [
       {
         "name": "ref",
@@ -1232,11 +1241,20 @@
       {
         "name": "expected",
         "type": "object"
+      },
+      {
+        "name": "confirmation",
+        "type": "string",
+        "options": [
+          "auto",
+          "link"
+        ],
+        "default": "auto"
       }
     ]
   },
   "list_outbox": {
-    "description": "Check delivery by job_id or exact draft_ref after a lost reply. An empty list does not authorize a resend.",
+    "description": "Check job_id, request_id or draft_ref. Wait up to 45s per call until final.",
     "fields": [
       {
         "name": "account",
@@ -1250,6 +1268,17 @@
       {
         "name": "draft_ref",
         "type": "object"
+      },
+      {
+        "name": "request_id",
+        "type": "string"
+      },
+      {
+        "name": "wait_seconds",
+        "type": "integer",
+        "default": 0,
+        "minimum": 0,
+        "maximum": 45
       }
     ]
   },

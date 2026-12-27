@@ -26,12 +26,14 @@ jobs:
       - name: Measure supported MCP versions and check legacy handshake
         if: matrix.os == 'ubuntu-latest'
         run: python scripts/check_mcp_protocol.py
-      - name: Exercise the phone setup form in Chromium and WebKit
+      - name: Exercise setup and owner approval in Chromium and WebKit
         if: matrix.os == 'ubuntu-latest'
         timeout-minutes: 8
         run: |
           python -m pip install playwright
           python -m playwright install --with-deps chromium webkit
+          python scripts/check_send_review.py
+          python scripts/check_send_flow.py
           if [[ "$GITHUB_REF_TYPE" == tag || "$GITHUB_REF" == refs/heads/main ]]; then
             python scripts/check_mobile.py --public
           else

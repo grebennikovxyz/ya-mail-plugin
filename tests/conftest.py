@@ -7,9 +7,15 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from ya_mail import accounts, delivery, mail, server
 
 EMAIL = "qa@example.org"
+TEST_HOST = Ed25519PrivateKey.generate()
+
+
+def sign_review(prompt):
+    return TEST_HOST.sign(prompt.encode("utf-8")).hex()
 
 
 @pytest.fixture(autouse=True)
@@ -21,10 +27,17 @@ def local_database(tmp_path, monkeypatch):
 
 
 def consent():
-    data = SimpleNamespace(send_to_these_addresses=True)
-    return SimpleNamespace(
-        elicit=AsyncMock(return_value=SimpleNamespace(action="accept", data=data))
-    )
+    answer = SimpleNamespace(action="accept", data=SimpleNamespace())
+
+    async def host(prompt, schema):
+        if prompt.startswith("Ya-Ma/approve/v1") and elicit.return_value is answer:
+            return SimpleNamespace(
+                action="accept", data=schema(owner_signature=sign_review(prompt))
+            )
+        return elicit.return_value
+
+    elicit = AsyncMock(return_value=answer, side_effect=host)
+    return SimpleNamespace(elicit=elicit)
 
 
 async def accept_digest(prompt, schema):
@@ -165,6 +178,10 @@ class Box:
 
 @pytest.fixture
 def env(tmp_path, monkeypatch):
+    (tmp_path / "approval").mkdir(mode=0o700)
+    (tmp_path / "approval" / "host.pub").write_bytes(
+        TEST_HOST.public_key().public_bytes_raw()
+    )
     vault = Vault()
     monkeypatch.setattr(accounts, "DATA", tmp_path)
     monkeypatch.setattr(accounts, "vault", lambda: vault)

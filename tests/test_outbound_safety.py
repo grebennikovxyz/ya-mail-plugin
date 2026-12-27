@@ -47,14 +47,17 @@ def test_known_reply_recipient_in_copy_also_needs_consent(env, header):
     ctx = consent()
     ctx.elicit.return_value = SimpleNamespace(action="decline", data=None)
     reply = letter(to=[], reply_to_message=source, **{header: ["other@example.org"]})
-    with pytest.raises(accounts.Problem, match="не запланирована"):
-        asyncio.run(server.send_email(acc.email, uuid4(), reply, ctx))
+    refused = asyncio.run(server.send_email(acc.email, uuid4(), reply, ctx))
+    assert (
+        refused["state"] == "stopped"
+        and "не запланирована" in refused["result"]["error"]
+    )
     prompt = ctx.elicit.call_args.args[0]
     assert all(
         a in prompt
         for a in ("owner@example.org", "desk@example.org", "other@example.org", header)
     )
-    assert not server.list_outbox(acc.email)
+    assert server.list_outbox(acc.email) == [refused]
 
 
 def test_reply_all_excludes_self_duplicate_and_blind_copies(env):

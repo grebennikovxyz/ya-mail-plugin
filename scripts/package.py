@@ -177,7 +177,8 @@ def package(runtime=None):
                 for source in backend_files():
                     archive.write(source, source.relative_to(PLUGIN).as_posix())
             readme = (ROOT / "README.md").read_text(encoding="utf-8")
-            archive.write(ROOT / "docs/clients.md", "docs/clients.md")
+            for guide in ("docs/clients.md", "docs/send-approval.md"):
+                archive.write(ROOT / guide, guide)
             archive.writestr(
                 "README.md", readme.replace("plugins/yandex-mail/assets/", "assets/")
             )
@@ -218,7 +219,13 @@ def clawhub_package():
             archive.add(
                 source, arcname="package/" + source.relative_to(PLUGIN).as_posix()
             )
-        for name in ("LICENSE", "NOTICE", "README.md"):
+        for name in (
+            "LICENSE",
+            "NOTICE",
+            "README.md",
+            "docs/clients.md",
+            "docs/send-approval.md",
+        ):
             archive.add(ROOT / name, arcname="package/" + name, recursive=False)
     return path
 
