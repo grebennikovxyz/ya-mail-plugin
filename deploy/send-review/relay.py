@@ -9,6 +9,7 @@ import time
 from collections import deque
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from socketserver import TCPServer
 
 API = "/ya-ma/approve/api"
 ORIGIN = "https://ya-ma-approve.grebennikov.xyz"
@@ -86,6 +87,12 @@ class Relay(HTTPServer):
         self.max_bytes = max_bytes
         self.reviews: dict[str, Review] = {}
         self.recent = deque(maxlen=rate)
+
+    def server_bind(self):
+        # HTTPServer resolves the host name before listening. This isolated
+        # service only needs the bound address and must start without DNS.
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
     def admit(self):
         now = self.clock()

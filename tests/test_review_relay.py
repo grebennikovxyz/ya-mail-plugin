@@ -239,6 +239,15 @@ def test_rate_limit_handles_separate_header_and_body_packets():
             thread.join(3)
 
 
+def test_isolated_relay_serves_requests_without_reverse_dns(monkeypatch):
+    def offline(address):
+        pytest.fail(f"Unexpected reverse lookup for {address}")
+
+    monkeypatch.setattr(socket, "gethostbyaddr", offline)
+    with relay() as request:
+        assert request(GET) == (404, {"ok": False})
+
+
 def test_standalone_process_serves_local_api_without_dependencies_or_logs(tmp_path):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
